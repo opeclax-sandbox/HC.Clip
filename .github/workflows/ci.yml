@@ -25,9 +25,9 @@ jobs:
           deno-version: v2.x
       - name: Check Supabase Edge Functions
         run: |
-          deno check supabase/functions/telegram-dashboard/index.ts
+          deno check --config supabase/functions/deno.json supabase/functions/telegram-dashboard/index.ts
           if [ -f supabase/functions/telegram-media/index.ts ]; then
-            deno check supabase/functions/telegram-media/index.ts
+            deno check --config supabase/functions/deno.json supabase/functions/telegram-media/index.ts
           fi
       - name: Install dependencies
         run: npm install
