@@ -159,7 +159,7 @@ async function makeDraft(post: any) {
 
 async function importTelegramVideo(postId: string) {
   if (!BOT_TOKEN || !SERVICE) throw new Error("Telegram import chưa được cấu hình đầy đủ.");
-  if (!/^\\d+$/.test(postId)) throw new Error("Mã bài Telegram không hợp lệ.");
+  if (!/^\d+$/.test(postId)) throw new Error("Mã bài Telegram không hợp lệ.");
   const { data: post, error: postError } = await adminDb.from("telegram_posts")
     .select("id,chat_id,message_id,message_date,media_file_id,media_type,mime_type")
     .eq("id", postId).maybeSingle();
@@ -176,7 +176,7 @@ async function importTelegramVideo(postId: string) {
     file = await telegram("getFile", { file_id: post.media_file_id });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Telegram không cung cấp tệp.";
-    if (/too big|file is too big|20\\s*mb/i.test(message)) {
+    if (/too big|file is too big|20\s*mb/i.test(message)) {
       throw new Error("Telegram Bot API chỉ cho bot tải tệp tối đa 20 MB. Video này chưa được nhập; hãy tải tệp gốc trực tiếp vào Video Studio (giới hạn 50 MB trên cấu hình Free hiện tại).");
     }
     throw new Error("Không thể kiểm tra video qua Telegram: " + message);
