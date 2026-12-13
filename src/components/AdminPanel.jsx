@@ -6,6 +6,7 @@ import { createVideo, deleteVideo, updateVideo, uploadVideoAsset } from "../lib/
 import { parseExternalCatalog, parseSourceUrlList } from "../lib/externalCatalog.js";
 import { reviewSourceUrls } from "../lib/sourceReview.js";
 import { fetchProviderCatalog } from "../lib/providerAdapters.js";
+import { validateVideoUpload, MAX_VIDEO_UPLOAD_BYTES } from "../lib/uploadPolicy.js";
 
 const emptyForm = { title: "", slug: "", description: "", genre: "Drama", release_year: new Date().getFullYear(), duration_seconds: "", rating: "13+", status: "draft", poster_path: "", video_path: "" };
 const slugify = value => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -66,7 +67,7 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
   const [bulkTelegramRightsConfirmed, setBulkTelegramRightsConfirmed] = useState(false);
   const [importingAllTelegram, setImportingAllTelegram] = useState(false);
   const [publishingAllTelegram, setPublishingAllTelegram] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState("https://shark.hdcdn.store/1796939207/jLMWoK3RKZnjGUIyM0M-sA/hls/1264243/index.m3u8");
+  const [previewUrl, setPreviewUrl] = useState("");
   const [activePreviewUrl, setActivePreviewUrl] = useState("");
   const previewRef = useRef(null);
 
@@ -357,6 +358,8 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
       let video_path = form.video_path || null;
       let poster_path = form.poster_path || null;
       if (videoFile) {
+        const validation = validateVideoUpload(videoFile);
+        if (!validation.ok) throw new Error(validation.error);
         video_path = await uploadVideoAsset(videoFile, "videos");
         const generatedPoster = await createPosterFromVideo(videoFile);
         if (generatedPoster) poster_path = await uploadVideoAsset(generatedPoster, "posters");
@@ -464,8 +467,8 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
         <label>Đường dẫn (slug)<input required value={form.slug} onChange={e => setForm({ ...form, slug: e.target.value })} placeholder="ten-video"/></label>
         <label>Mô tả<textarea rows="3" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })}/></label>
         <div className="admin-fields"><label>Thể loại<input value={form.genre} onChange={e => setForm({ ...form, genre: e.target.value })}/></label><label>Năm<input type="number" value={form.release_year ?? ""} onChange={e => setForm({ ...form, release_year: e.target.value })}/></label><label>Thời lượng (giây)<input type="number" min="0" value={form.duration_seconds ?? ""} onChange={e => setForm({ ...form, duration_seconds: e.target.value })}/></label><label>Phân loại<select value={form.rating} onChange={e => setForm({ ...form, rating: e.target.value })}><option>Tất cả</option><option>13+</option><option>16+</option><option>18+</option></select></label></div>
-        <label className="admin-upload"><span><Upload size={17}/> Tệp video (MP4/WebM/MOV)</span><input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={e => setVideoFile(e.target.files?.[0] || null)}/>{videoFile && <small>{videoFile.name}</small>}</label>
-        <p className="admin-auto-poster">HC.Clip tự tạo ảnh đại diện từ khung hình video. Không cần tải ảnh/poster riêng.</p>
+        <label className="admin-upload"><span><Upload size={17}/> Tệp video (MP4/WebM/MOV)</span><input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" onChange={e => { const file = e.target.files?.[0] || null; const result = file ? validateVideoUpload(file) : { ok: true }; if (!result.ok) { setVideoFile(null); e.target.value = ""; setError(result.error); } else { setError(""); setVideoFile(file); } }}/>{videoFile && <small>{videoFile.name} · {(videoFile.size / (1024 * 1024)).toFixed(1)} MB</small>}</label>
+        <p className="admin-auto-poster">Giới hạn gói miễn phí: tối đa {(MAX_VIDEO_UPLOAD_BYTES / (1024 * 1024)).toFixed(0)} MB/tệp. Tổng dung lượng Storage miễn phí là 1 GB; hãy tối ưu video trước khi tải lên. HC.Clip tự tạo poster từ khung hình video.</p>
         <label>Trạng thái<select value={form.status} onChange={e => setForm({ ...form, status: e.target.value })}><option value="draft">Bản nháp</option><option value="published">Xuất bản</option><option value="archived">Lưu trữ</option></select></label>
         <button className="btn btn-light admin-save" disabled={busy}>{busy ? "Đang lưu..." : editing ? "Lưu thay đổi" : <><Plus size={17}/> Tạo video</>}</button>
       </form><p className="admin-footnote">Chỉ tải lên video mà HC.Clip có quyền lưu trữ và phân phối. Ảnh đại diện được tự động trích xuất từ video. Bucket lưu trữ đang ở chế độ riêng tư.</p>
