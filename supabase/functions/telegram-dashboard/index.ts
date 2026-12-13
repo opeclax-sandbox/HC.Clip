@@ -266,9 +266,49 @@ Deno.serve(async (req: Request) => {
       return json({ok:true});
     }
     if (body.action === "queue") {
-      const {data,error}=await adminDb.from("telegram_posts").select("id,message_id,message_date,sender_name,text_content,media_type,media_file_id,thumbnail_file_id,file_name,mime_type,telegram_permalink").eq("media_type","video").not("media_file_id","is",null).order("message_date",{ascending:false}).limit(100);
+      const [{ data, error }, { data: imported, error: importedError }] = await Promise.all([
+        adminDb.from("telegram_posts").select("id,message_id,message_date,sender_name,text_content,media_type,media_file_id,thumbnail_file_id,file_name,mime_type,telegram_permalink").eq("media_type","video").not("media_file_id","is",null).order("message_date",{ascending:false}).limit(100),
+        adminDb.from("videos").select("telegram_post_id").not("telegram_post_id","is",null)
+      ]);
       if(error) throw error;
-      return json({ok:true,posts:data??[]});
+      if(importedError) throw importedError;
+      const importedIds = new Set((imported ?? []).map((row: any) => String(row.telegram_post_id)));
+      return json({ok:true,posts:(data ?? []).filter((post: any) => !importedIds.has(String(post.id)))});
+    }
+    if (body.action === "studio_queue") {
+      const { data, error } = await adminDb.from("videos")
+        .select("id,title,slug,description,video_path,status,created_at,telegram_post_id,telegram_rights_confirmed_at")
+        .not("telegram_post_id","is",null)
+        .eq("status","draft")
+        .order("created_at",{ascending:false})
+        .limit(100);
+      if(error) throw error;
+      return json({ok:true,videos:data ?? []});
+    }
+    if (body.action === "publish_site") {
+      if (body.rights_confirmed !== true || body.consent_confirmed !== true || body.age_confirmed !== true) {
+        throw new Error("Cần xác nhận quyền phân phối, đồng thuận và điều kiện độ tuổi trước khi xuất bản website.");
+      }
+      const videoId = String(body.video_id ?? "");
+      const { data: video, error: videoError } = await adminDb.from("videos")
+        .select("id,status,video_path,telegram_post_id,telegram_rights_confirmed_at")
+        .eq("id",videoId).maybeSingle();
+      if(videoError) throw videoError;
+      if(!video || video.status !== "draft" || !video.telegram_post_id || !video.telegram_rights_confirmed_at) {
+        throw new Error("Chỉ có thể xuất bản bản nháp Telegram đã được xác nhận quyền.");
+      }
+      const { data: source, error: sourceError } = await adminDb.from("video_sources")
+        .select("id,source_url,is_active")
+        .eq("video_id",video.id).eq("is_active",true).maybeSingle();
+      if(sourceError) throw sourceError;
+      if(!source || source.source_url !== video.video_path) throw new Error("Nguồn phát chưa hợp lệ hoặc không khớp bản ghi video.");
+      const { data: published, error: publishError } = await adminDb.from("videos")
+        .update({status:"published"})
+        .eq("id",video.id).eq("status","draft")
+        .select("id,title")
+        .single();
+      if(publishError) throw publishError;
+      return json({ok:true,video:published});
     }
     if (body.action === "import") {
       if (body.rights_confirmed !== true) throw new Error("Cần xác nhận quyền phân phối, đồng thuận và độ tuổi trước khi nhập.");
