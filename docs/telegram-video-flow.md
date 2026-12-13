@@ -10,6 +10,6 @@
 
 ## Larger videos
 
-For videos above Telegram's Bot API download limit, upload the original file directly in Video Studio (current project policy caps a single file at 50 MB). Public Telegram channel embedding is a separate future integration and is not implemented by this flow.
+For videos above Telegram's Bot API download limit, upload the original file directly through Video Studio (current project policy caps a single file at 50 MB). Public Telegram channel embedding is not implemented in this flow.
 
-No bot token or Supabase service-role key is sent to the browser. The Edge Function is configured with `verify_jwt = false` because the GET route is intentionally public for published media; the import route on `telegram-dashboard` independently validates the existing Telegram OIDC admin session. Keep the service-role key and bot token in Supabase Edge Function Secrets only.
+No bot token or Supabase service-role key is sent to the browser. The `telegram-dashboard` import and publish actions validate the existing Telegram OIDC admin session (or a Supabase admin JWT). The `telegram-media` Edge Function is configured with `verify_jwt = false` because its GET route is public for published media, but it checks publication and rights against the database on every request. Keep the service-role key and bot token in Supabase Edge Function Secrets only.
