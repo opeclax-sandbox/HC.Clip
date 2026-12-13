@@ -10,9 +10,15 @@ import { validateVideoUpload, MAX_VIDEO_UPLOAD_BYTES } from "../lib/uploadPolicy
 
 const emptyForm = { title: "", slug: "", description: "", genre: "Drama", release_year: new Date().getFullYear(), duration_seconds: "", rating: "13+", status: "draft", poster_path: "", video_path: "" };
 const slugify = value => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+async function getAdminSessionToken() {
+  const telegramToken = localStorage.getItem("hcclip_telegram_admin_session");
+  if (telegramToken) return telegramToken;
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token || "";
+}
 async function requestTelegramImport(postId) {
-  const token = localStorage.getItem("hcclip_telegram_admin_session");
-  if (!token) throw new Error("Phiên admin Telegram đã hết hạn. Hãy đăng nhập lại.");
+  const token = await getAdminSessionToken();
+  if (!token) throw new Error("Phiên quản trị đã hết hạn. Hãy đăng nhập lại.");
   const { data, error } = await supabase.functions.invoke("telegram-dashboard", {
     body: { action: "import", post_id: String(postId), rights_confirmed: true },
     headers: { Authorization: `Bearer ${token}` }
@@ -237,35 +243,21 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
   async function loadTelegramVideos() {
     if (!supabase?.supabaseUrl) return;
     setTelegramLoading(true);
-    const { data: imported, error: importedError } = await supabase.from("videos")
-      .select("telegram_post_id").not("telegram_post_id", "is", null);
-    if (importedError) {
-      setError(`Không kiểm tra được video đã nhập: ${importedError.message}`);
+    try {
+      const token = await getAdminSessionToken();
+      if (!token) throw new Error("Phiên quản trị đã hết hạn. Hãy đăng nhập lại.");
+      const { data, error } = await supabase.functions.invoke("telegram-dashboard", {
+        body: { action: "queue" },
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error || "Không tải được hàng chờ Telegram.");
+      setTelegramPosts(data.posts || []);
+    } catch (e) {
+      setError(`Không tải được video Telegram: ${e.message || "Lỗi máy chủ"}`);
+    } finally {
       setTelegramLoading(false);
-      return;
     }
-    const importedIds = new Set((imported || []).map(item => String(item.telegram_post_id)));
-    const pageSize = 1000;
-    let from = 0;
-    const allPosts = [];
-    let queryError = null;
-    while (true) {
-      const { data, error } = await supabase.from("telegram_posts")
-        .select("id,chat_id,message_id,message_date,media_file_id,mime_type")
-        .eq("media_type", "video").not("media_file_id", "is", null)
-        .order("message_date", { ascending: false })
-        .range(from, from + pageSize - 1);
-      if (error) {
-        queryError = error;
-        break;
-      }
-      allPosts.push(...(data || []));
-      if (!data || data.length < pageSize) break;
-      from += pageSize;
-    }
-    if (queryError) setError(`Không tải được video Telegram: ${queryError.message}`);
-    else setTelegramPosts(allPosts.filter(post => !importedIds.has(String(post.id))));
-    setTelegramLoading(false);
   }
 
   async function importTelegramPost(post) {
