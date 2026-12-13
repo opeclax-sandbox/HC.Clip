@@ -6,7 +6,6 @@ const API_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/telegram-dash
 const CATALOG_SYNC_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/hxx-catalog-sync`;
 const API_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY;
 const sessionToken = () => localStorage.getItem("hcclip_telegram_admin_session") || "";
-const MEDIA_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/telegram-media`;
 
 function Stat({ icon: Icon, label, value, detail }) {
   return <article className="bot-stat"><span className="bot-stat-icon"><Icon size={18}/></span><div><small>{label}</small><strong>{value}</strong><p>{detail}</p></div></article>;
