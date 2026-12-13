@@ -65,6 +65,8 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState(null);
   const [videoFile, setVideoFile] = useState(null);
+  const [uploadError, setUploadError] = useState("");
+  const [allowMetadataOnlySave, setAllowMetadataOnlySave] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -340,10 +342,10 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
 
   function startEdit(item) {
     setEditing(item.id); setForm({ ...emptyForm, ...item });
-    setVideoFile(null); setNotice(""); setError("");
+    setVideoFile(null); setUploadError(""); setAllowMetadataOnlySave(false); setNotice(""); setError("");
   }
   function resetForm() {
-    setEditing(null); setForm(emptyForm); setVideoFile(null);
+    setEditing(null); setForm(emptyForm); setVideoFile(null); setUploadError(""); setAllowMetadataOnlySave(false);
   }
   async function save(event) {
     event.preventDefault(); setBusy(true); setError(""); setNotice("");
@@ -357,6 +359,10 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
         const generatedPoster = await createPosterFromVideo(videoFile);
         if (generatedPoster) poster_path = await uploadVideoAsset(generatedPoster, "posters");
       }
+      const uploadDecision = validateUploadSubmission({
+        uploadError, allowMetadataOnlySave, status: form.status, videoPath: video_path
+      });
+      if (!uploadDecision.ok) throw new Error(uploadDecision.error);
       const payload = {
         title: form.title.trim(), slug: (form.slug || slugify(form.title)).trim(),
         description: form.description.trim(), genre: form.genre,
@@ -460,7 +466,8 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
         <label>Đường dẫn (slug)<input required value={form.slug} onChange={e => setForm({ ...form, slug: e.target.value })} placeholder="ten-video"/></label>
         <label>Mô tả<textarea rows="3" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })}/></label>
         <div className="admin-fields"><label>Thể loại<input value={form.genre} onChange={e => setForm({ ...form, genre: e.target.value })}/></label><label>Năm<input type="number" value={form.release_year ?? ""} onChange={e => setForm({ ...form, release_year: e.target.value })}/></label><label>Thời lượng (giây)<input type="number" min="0" value={form.duration_seconds ?? ""} onChange={e => setForm({ ...form, duration_seconds: e.target.value })}/></label><label>Phân loại<select value={form.rating} onChange={e => setForm({ ...form, rating: e.target.value })}><option>Tất cả</option><option>13+</option><option>16+</option><option>18+</option></select></label></div>
-        <label className="admin-upload"><span><Upload size={17}/> Tệp video (MP4/WebM/MOV)</span><input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" onChange={e => { const file = e.target.files?.[0] || null; const result = file ? validateVideoUpload(file) : { ok: true }; if (!result.ok) { setVideoFile(null); e.target.value = ""; setError(result.error); } else { setError(""); setVideoFile(file); } }}/>{videoFile && <small>{videoFile.name} · {(videoFile.size / (1024 * 1024)).toFixed(1)} MB</small>}</label>
+        <label className="admin-upload"><span><Upload size={17}/> Tệp video (MP4/WebM/MOV)</span><input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" onChange={e => { const file = e.target.files?.[0] || null; if (!file) return; const result = validateVideoUpload(file); if (!result.ok) { setVideoFile(null); setUploadError(result.error); setAllowMetadataOnlySave(false); e.target.value = ""; setError(result.error); } else { setUploadError(""); setAllowMetadataOnlySave(false); setError(""); setVideoFile(file); } }}/>{videoFile && <small>{videoFile.name} · {(videoFile.size / (1024 * 1024)).toFixed(1)} MB</small>}</label>
+        {uploadError && <div className="admin-alert error"><span>{uploadError}</span><button type="button" className="admin-secondary" onClick={() => { setAllowMetadataOnlySave(true); setUploadError(""); setError(""); }}>Bỏ qua tệp lỗi, chỉ lưu thông tin</button></div>}
         <p className="admin-auto-poster">Giới hạn gói miễn phí: tối đa {(MAX_VIDEO_UPLOAD_BYTES / (1024 * 1024)).toFixed(0)} MB/tệp. Tổng dung lượng Storage miễn phí là 1 GB; hãy tối ưu video trước khi tải lên. HC.Clip tự tạo poster từ khung hình video.</p>
         <label>Trạng thái<select value={form.status} onChange={e => setForm({ ...form, status: e.target.value })}><option value="draft">Bản nháp</option><option value="published">Xuất bản</option><option value="archived">Lưu trữ</option></select></label>
         <button className="btn btn-light admin-save" disabled={busy}>{busy ? "Đang lưu..." : editing ? "Lưu thay đổi" : <><Plus size={17}/> Tạo video</>}</button>

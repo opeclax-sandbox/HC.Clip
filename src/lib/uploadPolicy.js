@@ -37,3 +37,14 @@ export function validateVideoUpload(file) {
 
   return { ok: true, error: "" };
 }
+
+
+export function validateUploadSubmission({ uploadError = "", allowMetadataOnlySave = false, status = "draft", videoPath = null } = {}) {
+  if (uploadError && !allowMetadataOnlySave) {
+    return { ok: false, error: "Tệp video vừa chọn bị từ chối. Hãy chọn tệp hợp lệ hoặc xác nhận chỉ lưu thông tin." };
+  }
+  if (status === "published" && !videoPath) {
+    return { ok: false, error: "Không thể xuất bản video khi chưa có nguồn phát hợp lệ." };
+  }
+  return { ok: true, error: "" };
+}
