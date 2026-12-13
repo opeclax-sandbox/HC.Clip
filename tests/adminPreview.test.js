@@ -143,10 +143,10 @@ function mountPreview(t, { nativeHls = "", jsHls = false } = {}) {
   };
 }
 
-test("prefills an HLS URL without mounting a player or writing to the catalog", t => {
+test("starts with a blank preview and never exposes a preset third-party media URL", t => {
   const panel = mountPreview(t);
-  assert.match(panel.input().value, /^https:\/\/.+\.m3u8$/i);
-  assert.equal(panel.button().disabled, false);
+  assert.equal(panel.input().value, "");
+  assert.equal(panel.button().disabled, true);
   assert.equal(panel.video(), undefined);
   assert.equal(panel.media.src, "");
   assert.equal(panel.isHlsSupported.mock.callCount(), 0);
