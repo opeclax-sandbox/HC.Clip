@@ -11,21 +11,13 @@ import { validateVideoUpload, MAX_VIDEO_UPLOAD_BYTES } from "../lib/uploadPolicy
 const emptyForm = { title: "", slug: "", description: "", genre: "Drama", release_year: new Date().getFullYear(), duration_seconds: "", rating: "13+", status: "draft", poster_path: "", video_path: "" };
 const slugify = value => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 async function requestTelegramImport(postId) {
-  const { data, error } = await supabase.functions.invoke("telegram-media", {
-    body: { action: "import", post_id: String(postId), rights_confirmed: true }
+  const token = localStorage.getItem("hcclip_telegram_admin_session");
+  if (!token) throw new Error("Phiên admin Telegram đã hết hạn. Hãy đăng nhập lại.");
+  const { data, error } = await supabase.functions.invoke("telegram-dashboard", {
+    body: { action: "import", post_id: String(postId), rights_confirmed: true },
+    headers: { Authorization: `Bearer ${token}` }
   });
-  if (error) {
-    let message = error.message || "Không thể nhập video Telegram.";
-    if (error.context instanceof Response) {
-      const payload = await error.context.clone().json().catch(() => null);
-      if (payload?.error) message = payload.error;
-      else {
-        const text = await error.context.clone().text().catch(() => "");
-        if (text) message = text;
-      }
-    }
-    throw new Error(message);
-  }
+  if (error) throw new Error(error.message || "Không thể nhập video Telegram.");
   if (!data?.ok || !data.video_id) throw new Error(data?.error || "Telegram không tạo được bản nháp.");
   return data.video_id;
 }
