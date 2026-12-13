@@ -10,8 +10,6 @@ import { validateVideoUpload, MAX_VIDEO_UPLOAD_BYTES } from "../lib/uploadPolicy
 
 const emptyForm = { title: "", slug: "", description: "", genre: "Drama", release_year: new Date().getFullYear(), duration_seconds: "", rating: "13+", status: "draft", poster_path: "", video_path: "" };
 const slugify = value => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const TELEGRAM_MEDIA_URL = `${supabase?.supabaseUrl || ""}/functions/v1/telegram-media`;
-const telegramMediaUrl = fileId => `${TELEGRAM_MEDIA_URL}?file_id=${encodeURIComponent(fileId)}`;
 async function requestTelegramImport(postId) {
   const { data, error } = await supabase.functions.invoke("telegram-media", {
     body: { action: "import", post_id: String(postId), rights_confirmed: true }
@@ -407,7 +405,7 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
     <div className="admin-stats"><div><Film/><strong>{items.length}</strong><span>Tổng video</span></div><div><strong>{items.filter(v => v.status === "published").length}</strong><span>Đã xuất bản</span></div><div><strong>{items.filter(v => v.status === "draft").length}</strong><span>Bản nháp</span></div></div>
     {(error || notice) && <p className={error ? "admin-alert error" : "admin-alert"}>{error || notice}</p>}
     <section className="admin-import"><div className="admin-list-head"><h2>Nhập video từ Telegram</h2><span>TELEGRAM → DRAFT</span></div>
-      <p>Đọc toàn bộ video đã đồng bộ từ nhóm Telegram. Mỗi video nhập thành bản nháp; việc xuất bản vẫn cần xác nhận riêng. Chỉ nhập nội dung mà bạn có quyền phân phối, có sự đồng thuận hợp lệ và đã xác minh người xuất hiện đều đủ 18 tuổi.</p>
+      <p>Đọc video đã đồng bộ từ Telegram. Mỗi video nhập thành bản nháp; chỉ phát sau khi admin xuất bản và xác nhận quyền phân phối, đồng thuận, độ tuổi. Bot API chỉ cho tải xuống tối đa 20 MB; video lớn hơn cần tải trực tiếp vào Video Studio (giới hạn upload Free hiện tại 50 MB) hoặc dùng bài đăng kênh công khai được phép nhúng.</p>
       <div className="admin-list-head"><strong>{telegramLoading ? "Đang tải video Telegram…" : `${telegramPosts.length} video đang chờ nhập`}</strong><button className="admin-secondary" disabled={telegramLoading} onClick={loadTelegramVideos}><RefreshCw size={15}/> Làm mới</button></div>
       <label className="admin-check"><input type="checkbox" checked={bulkTelegramRightsConfirmed} onChange={event => setBulkTelegramRightsConfirmed(event.target.checked)}/> Đã kiểm tra quyền, đồng thuận và xác minh đủ 18 tuổi cho toàn bộ danh sách</label>
       <div className="admin-list-head">
