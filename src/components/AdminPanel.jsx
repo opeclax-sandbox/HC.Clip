@@ -12,6 +12,25 @@ const emptyForm = { title: "", slug: "", description: "", genre: "Drama", releas
 const slugify = value => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const TELEGRAM_MEDIA_URL = `${supabase?.supabaseUrl || ""}/functions/v1/telegram-media`;
 const telegramMediaUrl = fileId => `${TELEGRAM_MEDIA_URL}?file_id=${encodeURIComponent(fileId)}`;
+async function requestTelegramImport(postId) {
+  const { data, error } = await supabase.functions.invoke("telegram-media", {
+    body: { action: "import", post_id: String(postId), rights_confirmed: true }
+  });
+  if (error) {
+    let message = error.message || "Không thể nhập video Telegram.";
+    if (error.context instanceof Response) {
+      const payload = await error.context.clone().json().catch(() => null);
+      if (payload?.error) message = payload.error;
+      else {
+        const text = await error.context.clone().text().catch(() => "");
+        if (text) message = text;
+      }
+    }
+    throw new Error(message);
+  }
+  if (!data?.ok || !data.video_id) throw new Error(data?.error || "Telegram không tạo được bản nháp.");
+  return data.video_id;
+}
 async function createPosterFromVideo(file) {
   const objectUrl = URL.createObjectURL(file);
   try {
@@ -266,13 +285,7 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
     }
     setImportingTelegramId(post.id); setError(""); setNotice("");
     try {
-      const sourceUrl = telegramMediaUrl(post.media_file_id);
-      const { data: videoId, error: importError } = await supabase.rpc("import_telegram_video", {
-        p_post_id: post.id,
-        p_media_url: sourceUrl,
-        p_rights_confirmed: true
-      });
-      if (importError) throw importError;
+      const videoId = await requestTelegramImport(post.id);
       setTelegramPosts(current => current.filter(item => String(item.id) !== String(post.id)));
       setTelegramRightsConfirmedIds(current => current.filter(id => id !== String(post.id)));
       setNotice(`Đã nhập Telegram #${post.message_id} vào Video Studio ở trạng thái BẢN NHÁP. Mã video: ${videoId}. Chưa xuất bản ra trang chủ.`);
@@ -294,14 +307,12 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
     try {
       for (const post of telegramPosts) {
         setImportingTelegramId(post.id);
-        const sourceUrl = telegramMediaUrl(post.media_file_id);
-        const { error: importError } = await supabase.rpc("import_telegram_video", {
-          p_post_id: post.id,
-          p_media_url: sourceUrl,
-          p_rights_confirmed: true
-        });
-        if (importError) failed += 1;
-        else imported += 1;
+        try {
+          await requestTelegramImport(post.id);
+          imported += 1;
+        } catch {
+          failed += 1;
+        }
       }
       setBulkTelegramRightsConfirmed(false);
       setTelegramRightsConfirmedIds([]);
