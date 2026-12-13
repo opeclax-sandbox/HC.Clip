@@ -6,8 +6,6 @@ const API_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/telegram-dash
 const CATALOG_SYNC_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/hxx-catalog-sync`;
 const API_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY;
 const sessionToken = () => localStorage.getItem("hcclip_telegram_admin_session") || "";
-const MEDIA_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/telegram-media`;
-const mediaUrl = id => id ? `${MEDIA_URL}?file_id=${encodeURIComponent(id)}` : "";
 
 function Stat({ icon: Icon, label, value, detail }) {
   return <article className="bot-stat"><span className="bot-stat-icon"><Icon size={18}/></span><div><small>{label}</small><strong>{value}</strong><p>{detail}</p></div></article>;
@@ -15,6 +13,9 @@ function Stat({ icon: Icon, label, value, detail }) {
 
 export default function BotDashboard({ onBack }) {
   const [posts, setPosts] = useState([]);
+  const [studioVideos, setStudioVideos] = useState([]);
+  const [selectedStudioId, setSelectedStudioId] = useState("");
+  const [studioLoading, setStudioLoading] = useState(false);
   const [drafts, setDrafts] = useState({});
   const [selectedId, setSelectedId] = useState("");
   const [status, setStatus] = useState(null);
@@ -114,14 +115,26 @@ export default function BotDashboard({ onBack }) {
   }, [callBot]);
 
 
+  const refreshStudio = useCallback(async () => {
+    setStudioLoading(true);
+    try {
+      const result = await callBot("studio_queue");
+      setStudioVideos(result.videos || []);
+      setSelectedStudioId(current => current && result.videos?.some(video => video.id === current)
+        ? current : (result.videos?.[0]?.id || ""));
+    } catch (e) { setError(e.message); }
+    finally { setStudioLoading(false); }
+  }, [callBot]);
+
   const refreshStatus = useCallback(async () => {
     try { const result = await callBot("status"); setStatus(result); setError(""); }
     catch (e) { setStatus({ ok: false, error: e.message }); setError(e.message); }
   }, [callBot]);
 
-  useEffect(() => { load(); refreshStatus(); refreshCatalogSyncStatus(); refreshPendingCatalog(); }, [load, refreshStatus, refreshCatalogSyncStatus, refreshPendingCatalog]);
+  useEffect(() => { load(); refreshStatus(); refreshCatalogSyncStatus(); refreshPendingCatalog(); refreshStudio(); }, [load, refreshStatus, refreshCatalogSyncStatus, refreshPendingCatalog, refreshStudio]);
 
   const selected = posts.find(post => post.id === selectedId);
+  const selectedStudio = studioVideos.find(video => video.id === selectedStudioId);
   const selectedCatalog = pendingCatalog.find(item => item.id === selectedCatalogId);
 
   useEffect(() => {
@@ -134,6 +147,39 @@ export default function BotDashboard({ onBack }) {
   }, [selectedCatalogId]);
   const visible = useMemo(() => posts.filter(post => `${post.text_content || ""} ${post.file_name || ""} ${post.sender_name || ""}`.toLowerCase().includes(query.toLowerCase())), [posts, query]);
   const withDraft = Object.keys(drafts).length;
+
+  async function importToStudio() {
+    if (!selected) return;
+    const confirmed = window.confirm("Xác nhận HC.CLIP có quyền sử dụng/phân phối video, đã có sự đồng thuận hợp lệ và đã xác minh điều kiện độ tuổi. Video sẽ được nhập thành bản nháp, chưa phát công khai.");
+    if (!confirmed) return;
+    setBusy("import"); setError(""); setNotice("");
+    try {
+      const result = await callBot("import", { post_id: selected.id, rights_confirmed: true });
+      setNotice(result.already_imported ? "Video này đã có trong Video Studio." : "Đã nhập video vào Video Studio ở trạng thái BẢN NHÁP. Chưa phát trên website.");
+      await load();
+      await refreshStudio();
+      setTab("studio");
+    } catch (e) { setError(e.message || "Không thể nhập video vào Video Studio."); }
+    finally { setBusy(""); }
+  }
+
+  async function publishToSite() {
+    if (!selectedStudio) return;
+    const confirmed = window.confirm("Xác nhận lần cuối: HC.CLIP có quyền phân phối video, đã có đồng thuận hợp lệ và đã xác minh độ tuổi. Xuất bản video này lên trình phát website?");
+    if (!confirmed) return;
+    setBusy("site_publish"); setError(""); setNotice("");
+    try {
+      const result = await callBot("publish_site", {
+        video_id: selectedStudio.id,
+        rights_confirmed: true,
+        consent_confirmed: true,
+        age_confirmed: true
+      });
+      setNotice(`Đã xuất bản “${result.video?.title || selectedStudio.title}”. Website sẽ cập nhật danh mục và trình phát tự động.`);
+      await refreshStudio();
+    } catch (e) { setError(e.message || "Không thể xuất bản video lên website."); }
+    finally { setBusy(""); }
+  }
 
   async function makeAI() {
     if (!selected) return;
@@ -204,6 +250,7 @@ export default function BotDashboard({ onBack }) {
     {(error || notice) && <div className={error ? "bot-message is-error" : "bot-message"}>{error ? <CircleAlert size={17}/> : <CheckCircle2 size={17}/>}<span>{error || notice}</span></div>}
     <nav className="bot-tabs">
       <button className={tab === "queue" ? "active" : ""} onClick={() => setTab("queue")}><Video size={16}/> Hàng chờ</button>
+      <button className={tab === "studio" ? "active" : ""} onClick={() => { setTab("studio"); refreshStudio(); }}><Clapperboard size={16}/> Video Studio</button>
       <button className={tab === "editor" ? "active" : ""} onClick={() => setTab("editor")}><Sparkles size={16}/> AI biên tập</button>
       <button className={tab === "settings" ? "active" : ""} onClick={() => setTab("settings")}><Settings2 size={16}/> Trạng thái</button>
       <button className={tab === "catalog" ? "active" : ""} onClick={() => { setTab("catalog"); refreshCatalogSyncStatus(); }}><Clapperboard size={16}/> Đồng bộ HXX</button>
@@ -213,20 +260,51 @@ export default function BotDashboard({ onBack }) {
         <div className="bot-section-head"><div><small>INBOX</small><h2>Video chờ xử lý</h2></div><span>{visible.length} video</span></div>
         <input className="bot-search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Tìm video theo tên hoặc nội dung..."/>
         {loading ? <div className="bot-empty"><LoaderCircle className="bot-spin"/> Đang tải video...</div> : visible.length ? <div className="bot-video-list">{visible.map(post => <button key={post.id} className={selectedId === post.id ? "bot-video-row selected" : "bot-video-row"} onClick={() => setSelectedId(post.id)}>
-          <span className="bot-video-thumb">{post.thumbnail_file_id ? <img src={mediaUrl(post.thumbnail_file_id)} alt=""/> : <Play size={19}/>}</span>
+          <span className="bot-video-thumb"><Play size={19}/></span>
           <span className="bot-video-copy"><strong>{post.text_content || post.file_name || `Video Telegram #${post.message_id}`}</strong><small>{post.sender_name || "Telegram"} · {new Date(post.message_date).toLocaleString("vi-VN")}</small></span>
           <span className="bot-row-arrow">›</span>
         </button>)}</div> : <div className="bot-empty"><Video size={25}/><strong>Chưa có video trong hàng chờ</strong><span>Video được gửi cho bot sẽ xuất hiện tại đây.</span></div>}
       </div>
       <aside className="bot-selected">
         {selected ? <>
-          <div className="bot-preview"><video controls playsInline preload="metadata" src={mediaUrl(selected.media_file_id)} poster={mediaUrl(selected.thumbnail_file_id)}/></div>
+          <div className="bot-preview"><div className="bot-empty"><Video size={24}/><span>Video chỉ được phát sau khi duyệt và xuất bản.</span></div></div>
           <span className="bot-label">VIDEO ĐANG CHỌN</span><h2>{selected.text_content || selected.file_name || `Video #${selected.message_id}`}</h2>
           <p>{selected.file_name || "Video Telegram"} · {selected.mime_type || "video"}</p>
-          <div className="bot-actions"><button className="bot-primary" onClick={makeAI} disabled={!!busy}>{busy === "ai" ? <LoaderCircle className="bot-spin"/> : <Sparkles size={17}/>} Tạo nội dung AI</button><button className="bot-secondary" onClick={() => setTab("editor")}>Xem bản biên tập</button></div>
+          <div className="bot-actions"><button className="bot-primary" onClick={importToStudio} disabled={!!busy}>{busy === "import" ? <LoaderCircle className="bot-spin"/> : <Clapperboard size={17}/>} Nhập vào Video Studio</button><button className="bot-secondary" onClick={makeAI} disabled={!!busy}>{busy === "ai" ? <LoaderCircle className="bot-spin"/> : <Sparkles size={17}/>} Tạo nội dung AI</button><button className="bot-secondary" onClick={() => setTab("editor")}>Xem bản biên tập</button></div>
           <a className="bot-source-link" href={selected.telegram_permalink || "https://t.me/chat_hcclip"} target="_blank" rel="noreferrer">Mở bài gốc Telegram <ExternalLink size={14}/></a>
         </> : <div className="bot-empty">Chọn một video để xem chi tiết.</div>}
       </aside>
+    </section>}
+    {tab === "studio" && <section className="bot-settings">
+      <div className="bot-section-head">
+        <div><small>VIDEO STUDIO</small><h2>Bản nháp từ Telegram</h2></div>
+        <button className="bot-secondary" onClick={refreshStudio} disabled={studioLoading}><RefreshCw size={15}/> Làm mới</button>
+      </div>
+      <p className="bot-caution">Video chỉ được phát trên website sau khi bản nháp đã được xác nhận quyền, đồng thuận, độ tuổi và xuất bản. Nguồn Telegram chỉ hỗ trợ tải qua Bot API tối đa 20 MB.</p>
+      {studioLoading ? <div className="bot-empty"><LoaderCircle className="bot-spin"/> Đang tải Video Studio...</div> : studioVideos.length ? <div className="bot-workspace">
+        <div className="bot-queue">
+          <div className="bot-section-head"><div><small>DRAFTS</small><h2>Video chờ xuất bản</h2></div><span>{studioVideos.length} bản nháp</span></div>
+          <div className="bot-video-list">{studioVideos.map(video => <button key={video.id} className={selectedStudioId === video.id ? "bot-video-row selected" : "bot-video-row"} onClick={() => setSelectedStudioId(video.id)}>
+            <span className="bot-video-thumb"><Clapperboard size={18}/></span>
+            <span className="bot-video-copy"><strong>{video.title}</strong><small>{new Date(video.created_at).toLocaleString("vi-VN")} · BẢN NHÁP</small></span>
+            <span className="bot-row-arrow">›</span>
+          </button>)}</div>
+        </div>
+        <aside className="bot-selected">
+          {selectedStudio ? <>
+            <span className="bot-label">VIDEO STUDIO · DRAFT</span>
+            <h2>{selectedStudio.title}</h2>
+            <p>Telegram post #{selectedStudio.telegram_post_id} · {selectedStudio.telegram_rights_confirmed_at ? "Đã ghi nhận xác nhận quyền" : "Chưa xác nhận quyền"}</p>
+            <p>{selectedStudio.description}</p>
+            <div className="bot-actions">
+              <button className="bot-primary" onClick={publishToSite} disabled={!!busy || !selectedStudio.telegram_rights_confirmed_at}>
+                {busy === "site_publish" ? <LoaderCircle className="bot-spin"/> : <Play size={16}/>} Xuất bản lên website
+              </button>
+            </div>
+            <p className="bot-caution">Sau khi xuất bản, trình phát website chỉ phục vụ bài Telegram khớp với bản ghi đã duyệt. Nếu tệp vượt 20 MB, hãy tải tệp gốc trực tiếp vào Video Studio thay vì tìm cách tải vòng qua Telegram.</p>
+          </> : <div className="bot-empty">Chọn một bản nháp.</div>}
+        </aside>
+      </div> : <div className="bot-empty"><Clapperboard size={24}/><strong>Chưa có bản nháp Telegram</strong><span>Chọn video trong Hàng chờ và bấm “Nhập vào Video Studio”.</span></div>}
     </section>}
     {tab === "editor" && <section className="bot-editor">
       <div className="bot-section-head"><div><small>AI STUDIO</small><h2>Nội dung biên tập</h2></div><span>{selected ? "Video đang chọn" : "Chưa chọn video"}</span></div>
@@ -278,9 +356,7 @@ export default function BotDashboard({ onBack }) {
         <aside className="bot-selected">
           {selectedCatalog ? <>
             <div className="bot-preview">
-              <video controls playsInline preload="metadata"
-                src={mediaUrl(selectedCatalog.metadata?.telegram_file_id)}
-                poster={selectedCatalog.poster_url || mediaUrl(selectedCatalog.metadata?.thumbnail_file_id)}/>
+              {selectedCatalog.poster_url ? <img src={selectedCatalog.poster_url} alt=""/> : <div className="bot-empty"><Video size={24}/><span>Chưa có ảnh xem trước.</span></div>}
             </div>
             <span className="bot-label">VIDEO ĐANG KIỂM DUYỆT</span>
             <h2>{selectedCatalog.title}</h2>

@@ -54,7 +54,19 @@ async function authenticate(req: Request) {
   if (!token || !SERVICE) throw new Error("Thiếu phiên Telegram hoặc cấu hình máy chủ.");
   const key = "telegram_admin_session_" + await hash(token);
   const raw = await readSetting(key);
-  if (!raw) throw new Error("Phiên Telegram không hợp lệ hoặc đã đăng xuất.");
+  if (!raw) {
+    if (!ANON) throw new Error("Phiên Telegram không hợp lệ hoặc đã đăng xuất.");
+    const userDb = createClient(URL, ANON, {
+      global: { headers: { Authorization: header } },
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+    const { data: authData, error: authError } = await userDb.auth.getUser(token);
+    if (authError || !authData.user) throw new Error("Phiên quản trị không hợp lệ hoặc đã hết hạn.");
+    const { data: profile, error: profileError } = await userDb.from("profiles")
+      .select("role").eq("id", authData.user.id).maybeSingle();
+    if (profileError || profile?.role !== "admin") throw new Error("Tài khoản không có quyền quản trị HC.Clip.");
+    return { telegram_id: ADMIN_ID, auth_method: "supabase", user_id: authData.user.id };
+  }
   let session: any;
   try { session = JSON.parse(raw); } catch { throw new Error("Phiên Telegram không hợp lệ."); }
   if (session.telegram_id !== ADMIN_ID || Date.parse(session.expires_at) <= Date.now()) {
@@ -157,6 +169,69 @@ async function makeDraft(post: any) {
   return saved;
 }
 
+async function importTelegramVideo(postId: string) {
+  if (!BOT_TOKEN || !SERVICE) throw new Error("Telegram import chưa được cấu hình đầy đủ.");
+  if (!/^\d+$/.test(postId)) throw new Error("Mã bài Telegram không hợp lệ.");
+  const { data: post, error: postError } = await adminDb.from("telegram_posts")
+    .select("id,chat_id,message_id,message_date,media_file_id,media_type,mime_type")
+    .eq("id", postId).maybeSingle();
+  if (postError) throw postError;
+  if (!post || post.media_type !== "video" || !post.media_file_id) throw new Error("Không tìm thấy video Telegram hợp lệ.");
+
+  const { data: existing, error: existingError } = await adminDb.from("videos")
+    .select("id").eq("telegram_post_id", postId).maybeSingle();
+  if (existingError) throw existingError;
+  if (existing?.id) return { video_id: existing.id, already_imported: true };
+
+  let file: any;
+  try {
+    file = await telegram("getFile", { file_id: post.media_file_id });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Telegram không cung cấp tệp.";
+    if (/too big|file is too big|20\s*mb/i.test(message)) {
+      throw new Error("Telegram Bot API chỉ cho bot tải tệp tối đa 20 MB. Video này chưa được nhập; hãy tải tệp gốc trực tiếp vào Video Studio (giới hạn 50 MB trên cấu hình Free hiện tại).");
+    }
+    throw new Error("Không thể kiểm tra video qua Telegram: " + message);
+  }
+  if (!file?.file_path) throw new Error("Telegram không trả về đường dẫn tải video.");
+  if (Number(file.file_size ?? 0) > 20 * 1024 * 1024) {
+    throw new Error("Video vượt giới hạn tải xuống 20 MB của Telegram Bot API. Hãy tải tệp gốc trực tiếp vào Video Studio (giới hạn 50 MB trên cấu hình Free hiện tại).");
+  }
+
+  const fileId = String(post.media_file_id);
+  const mediaUrl = URL + "/functions/v1/telegram-media?file_id=" + encodeURIComponent(fileId);
+  const chatSlug = String(post.chat_id).replace(/[^a-zA-Z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "chat";
+  const slug = "telegram-" + chatSlug + "-" + String(post.message_id);
+  const sourceType = String(post.mime_type ?? "").toLowerCase().includes("webm") ? "webm" : "mp4";
+  const { data: video, error: videoError } = await adminDb.from("videos").insert({
+    title: "Telegram video #" + String(post.message_id),
+    slug,
+    description: "Nội dung nhập từ Telegram. Bản nháp cần được kiểm duyệt trước khi xuất bản.",
+    genre: "Khác",
+    release_year: post.message_date ? new Date(post.message_date).getUTCFullYear() : new Date().getUTCFullYear(),
+    rating: "18+",
+    status: "draft",
+    video_path: mediaUrl,
+    telegram_post_id: post.id,
+    telegram_rights_confirmed_at: new Date().toISOString()
+  }).select("id").single();
+  if (videoError) throw videoError;
+
+  const { error: sourceError } = await adminDb.from("video_sources").insert({
+    video_id: video.id,
+    label: "Telegram",
+    source_type: sourceType,
+    source_url: mediaUrl,
+    priority: 0,
+    is_active: true
+  });
+  if (sourceError) {
+    await adminDb.from("videos").delete().eq("id", video.id);
+    throw sourceError;
+  }
+  return { video_id: video.id, already_imported: false, file_size: file.file_size ?? null };
+}
+
 async function status() {
   const [me, webhook, destinations] = await Promise.all([
     telegram("getMe"), telegram("getWebhookInfo"), targets()
@@ -203,9 +278,54 @@ Deno.serve(async (req: Request) => {
       return json({ok:true});
     }
     if (body.action === "queue") {
-      const {data,error}=await adminDb.from("telegram_posts").select("id,message_id,message_date,sender_name,text_content,media_type,media_file_id,thumbnail_file_id,file_name,mime_type,telegram_permalink").eq("media_type","video").not("media_file_id","is",null).order("message_date",{ascending:false}).limit(100);
+      const [{ data, error }, { data: imported, error: importedError }] = await Promise.all([
+        adminDb.from("telegram_posts").select("id,message_id,message_date,sender_name,text_content,media_type,media_file_id,thumbnail_file_id,file_name,mime_type,telegram_permalink").eq("media_type","video").not("media_file_id","is",null).order("message_date",{ascending:false}).limit(100),
+        adminDb.from("videos").select("telegram_post_id").not("telegram_post_id","is",null)
+      ]);
       if(error) throw error;
-      return json({ok:true,posts:data??[]});
+      if(importedError) throw importedError;
+      const importedIds = new Set((imported ?? []).map((row: any) => String(row.telegram_post_id)));
+      return json({ok:true,posts:(data ?? []).filter((post: any) => !importedIds.has(String(post.id)))});
+    }
+    if (body.action === "studio_queue") {
+      const { data, error } = await adminDb.from("videos")
+        .select("id,title,slug,description,video_path,status,created_at,telegram_post_id,telegram_rights_confirmed_at")
+        .not("telegram_post_id","is",null)
+        .eq("status","draft")
+        .order("created_at",{ascending:false})
+        .limit(100);
+      if(error) throw error;
+      return json({ok:true,videos:data ?? []});
+    }
+    if (body.action === "publish_site") {
+      if (body.rights_confirmed !== true || body.consent_confirmed !== true || body.age_confirmed !== true) {
+        throw new Error("Cần xác nhận quyền phân phối, đồng thuận và điều kiện độ tuổi trước khi xuất bản website.");
+      }
+      const videoId = String(body.video_id ?? "");
+      const { data: video, error: videoError } = await adminDb.from("videos")
+        .select("id,status,video_path,telegram_post_id,telegram_rights_confirmed_at")
+        .eq("id",videoId).maybeSingle();
+      if(videoError) throw videoError;
+      if(!video || video.status !== "draft" || !video.telegram_post_id || !video.telegram_rights_confirmed_at) {
+        throw new Error("Chỉ có thể xuất bản bản nháp Telegram đã được xác nhận quyền.");
+      }
+      const { data: source, error: sourceError } = await adminDb.from("video_sources")
+        .select("id,source_url,is_active")
+        .eq("video_id",video.id).eq("is_active",true).maybeSingle();
+      if(sourceError) throw sourceError;
+      if(!source || source.source_url !== video.video_path) throw new Error("Nguồn phát chưa hợp lệ hoặc không khớp bản ghi video.");
+      const { data: published, error: publishError } = await adminDb.from("videos")
+        .update({status:"published"})
+        .eq("id",video.id).eq("status","draft")
+        .select("id,title")
+        .single();
+      if(publishError) throw publishError;
+      return json({ok:true,video:published});
+    }
+    if (body.action === "import") {
+      if (body.rights_confirmed !== true) throw new Error("Cần xác nhận quyền phân phối, đồng thuận và độ tuổi trước khi nhập.");
+      const imported = await importTelegramVideo(String(body.post_id ?? ""));
+      return json({ ok: true, ...imported });
     }
     if (body.action === "status") return json({ ok: true, ...(await status()) });
     if (body.action === "ai") {
