@@ -54,7 +54,19 @@ async function authenticate(req: Request) {
   if (!token || !SERVICE) throw new Error("Thiếu phiên Telegram hoặc cấu hình máy chủ.");
   const key = "telegram_admin_session_" + await hash(token);
   const raw = await readSetting(key);
-  if (!raw) throw new Error("Phiên Telegram không hợp lệ hoặc đã đăng xuất.");
+  if (!raw) {
+    if (!ANON) throw new Error("Phiên Telegram không hợp lệ hoặc đã đăng xuất.");
+    const userDb = createClient(URL, ANON, {
+      global: { headers: { Authorization: header } },
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+    const { data: authData, error: authError } = await userDb.auth.getUser(token);
+    if (authError || !authData.user) throw new Error("Phiên quản trị không hợp lệ hoặc đã hết hạn.");
+    const { data: profile, error: profileError } = await userDb.from("profiles")
+      .select("role").eq("id", authData.user.id).maybeSingle();
+    if (profileError || profile?.role !== "admin") throw new Error("Tài khoản không có quyền quản trị HC.Clip.");
+    return { telegram_id: ADMIN_ID, auth_method: "supabase", user_id: authData.user.id };
+  }
   let session: any;
   try { session = JSON.parse(raw); } catch { throw new Error("Phiên Telegram không hợp lệ."); }
   if (session.telegram_id !== ADMIN_ID || Date.parse(session.expires_at) <= Date.now()) {
