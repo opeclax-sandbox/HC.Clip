@@ -134,13 +134,16 @@ function App() {
         supabase.from("video_episodes").select("id,title,episode_number").eq("video_id", selected.id).order("episode_number")
       ]);
       if (!alive) return;
-      if (sourceError && sourceError.code !== "42P01") throw sourceError;
-      setPlaybackSources(sources || []); setEpisodes(episodeRows || []);
+      // Anonymous viewers may read published videos but not the admin source table.
+      // Fall back to the published videos.video_path field when source rows are RLS-hidden.
+      if (sourceError && sourceError.code !== "42P01" && sourceError.code !== "42501") throw sourceError;
+      const visibleSources = sourceError?.code === "42501" ? [] : (sources || []);
+      setPlaybackSources(visibleSources); setEpisodes(episodeRows || []);
       // Series without a standalone source open on their first episode.
-      if (!(sources || []).some(source => !source.episode_id) && episodeRows?.length) {
+      if (!visibleSources.some(source => !source.episode_id) && episodeRows?.length) {
         setActiveEpisode(episodeRows[0].id);
       }
-      if (!sources?.length && selected.video_path) setPlaybackUrl(/^https?:\/\//i.test(selected.video_path) ? selected.video_path : await getVideoPlaybackUrl(selected.video_path, 1800));
+      if (!visibleSources.length && selected.video_path) setPlaybackUrl(/^https?:\/\//i.test(selected.video_path) ? selected.video_path : await getVideoPlaybackUrl(selected.video_path, 1800));
     }
     loadPlayback().catch(() => { if (alive) setPlaybackUrl(""); });
     return () => { alive = false; };

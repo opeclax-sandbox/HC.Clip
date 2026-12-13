@@ -10,8 +10,23 @@ import { validateVideoUpload, MAX_VIDEO_UPLOAD_BYTES } from "../lib/uploadPolicy
 
 const emptyForm = { title: "", slug: "", description: "", genre: "Drama", release_year: new Date().getFullYear(), duration_seconds: "", rating: "13+", status: "draft", poster_path: "", video_path: "" };
 const slugify = value => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const TELEGRAM_MEDIA_URL = `${supabase?.supabaseUrl || ""}/functions/v1/telegram-media`;
-const telegramMediaUrl = fileId => `${TELEGRAM_MEDIA_URL}?file_id=${encodeURIComponent(fileId)}`;
+async function getAdminSessionToken() {
+  const telegramToken = localStorage.getItem("hcclip_telegram_admin_session");
+  if (telegramToken) return telegramToken;
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token || "";
+}
+async function requestTelegramImport(postId) {
+  const token = await getAdminSessionToken();
+  if (!token) throw new Error("Phiên quản trị đã hết hạn. Hãy đăng nhập lại.");
+  const { data, error } = await supabase.functions.invoke("telegram-dashboard", {
+    body: { action: "import", post_id: String(postId), rights_confirmed: true },
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (error) throw new Error(error.message || "Không thể nhập video Telegram.");
+  if (!data?.ok || !data.video_id) throw new Error(data?.error || "Telegram không tạo được bản nháp.");
+  return data.video_id;
+}
 async function createPosterFromVideo(file) {
   const objectUrl = URL.createObjectURL(file);
   try {
@@ -228,35 +243,21 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
   async function loadTelegramVideos() {
     if (!supabase?.supabaseUrl) return;
     setTelegramLoading(true);
-    const { data: imported, error: importedError } = await supabase.from("videos")
-      .select("telegram_post_id").not("telegram_post_id", "is", null);
-    if (importedError) {
-      setError(`Không kiểm tra được video đã nhập: ${importedError.message}`);
+    try {
+      const token = await getAdminSessionToken();
+      if (!token) throw new Error("Phiên quản trị đã hết hạn. Hãy đăng nhập lại.");
+      const { data, error } = await supabase.functions.invoke("telegram-dashboard", {
+        body: { action: "queue" },
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error || "Không tải được hàng chờ Telegram.");
+      setTelegramPosts(data.posts || []);
+    } catch (e) {
+      setError(`Không tải được video Telegram: ${e.message || "Lỗi máy chủ"}`);
+    } finally {
       setTelegramLoading(false);
-      return;
     }
-    const importedIds = new Set((imported || []).map(item => String(item.telegram_post_id)));
-    const pageSize = 1000;
-    let from = 0;
-    const allPosts = [];
-    let queryError = null;
-    while (true) {
-      const { data, error } = await supabase.from("telegram_posts")
-        .select("id,chat_id,message_id,message_date,media_file_id,mime_type")
-        .eq("media_type", "video").not("media_file_id", "is", null)
-        .order("message_date", { ascending: false })
-        .range(from, from + pageSize - 1);
-      if (error) {
-        queryError = error;
-        break;
-      }
-      allPosts.push(...(data || []));
-      if (!data || data.length < pageSize) break;
-      from += pageSize;
-    }
-    if (queryError) setError(`Không tải được video Telegram: ${queryError.message}`);
-    else setTelegramPosts(allPosts.filter(post => !importedIds.has(String(post.id))));
-    setTelegramLoading(false);
   }
 
   async function importTelegramPost(post) {
@@ -266,13 +267,7 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
     }
     setImportingTelegramId(post.id); setError(""); setNotice("");
     try {
-      const sourceUrl = telegramMediaUrl(post.media_file_id);
-      const { data: videoId, error: importError } = await supabase.rpc("import_telegram_video", {
-        p_post_id: post.id,
-        p_media_url: sourceUrl,
-        p_rights_confirmed: true
-      });
-      if (importError) throw importError;
+      const videoId = await requestTelegramImport(post.id);
       setTelegramPosts(current => current.filter(item => String(item.id) !== String(post.id)));
       setTelegramRightsConfirmedIds(current => current.filter(id => id !== String(post.id)));
       setNotice(`Đã nhập Telegram #${post.message_id} vào Video Studio ở trạng thái BẢN NHÁP. Mã video: ${videoId}. Chưa xuất bản ra trang chủ.`);
@@ -294,14 +289,12 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
     try {
       for (const post of telegramPosts) {
         setImportingTelegramId(post.id);
-        const sourceUrl = telegramMediaUrl(post.media_file_id);
-        const { error: importError } = await supabase.rpc("import_telegram_video", {
-          p_post_id: post.id,
-          p_media_url: sourceUrl,
-          p_rights_confirmed: true
-        });
-        if (importError) failed += 1;
-        else imported += 1;
+        try {
+          await requestTelegramImport(post.id);
+          imported += 1;
+        } catch {
+          failed += 1;
+        }
       }
       setBulkTelegramRightsConfirmed(false);
       setTelegramRightsConfirmedIds([]);
@@ -396,7 +389,7 @@ export default function AdminPanel({ onClose, focusUpload = false }) {
     <div className="admin-stats"><div><Film/><strong>{items.length}</strong><span>Tổng video</span></div><div><strong>{items.filter(v => v.status === "published").length}</strong><span>Đã xuất bản</span></div><div><strong>{items.filter(v => v.status === "draft").length}</strong><span>Bản nháp</span></div></div>
     {(error || notice) && <p className={error ? "admin-alert error" : "admin-alert"}>{error || notice}</p>}
     <section className="admin-import"><div className="admin-list-head"><h2>Nhập video từ Telegram</h2><span>TELEGRAM → DRAFT</span></div>
-      <p>Đọc toàn bộ video đã đồng bộ từ nhóm Telegram. Mỗi video nhập thành bản nháp; việc xuất bản vẫn cần xác nhận riêng. Chỉ nhập nội dung mà bạn có quyền phân phối, có sự đồng thuận hợp lệ và đã xác minh người xuất hiện đều đủ 18 tuổi.</p>
+      <p>Đọc video đã đồng bộ từ Telegram. Mỗi video nhập thành bản nháp; chỉ phát sau khi admin xuất bản và xác nhận quyền phân phối, đồng thuận, độ tuổi. Bot API chỉ cho tải xuống tối đa 20 MB; video lớn hơn cần tải trực tiếp vào Video Studio (giới hạn upload Free hiện tại 50 MB) nhúng bài đăng Telegram công khai chưa được tích hợp trong phiên bản này.</p>
       <div className="admin-list-head"><strong>{telegramLoading ? "Đang tải video Telegram…" : `${telegramPosts.length} video đang chờ nhập`}</strong><button className="admin-secondary" disabled={telegramLoading} onClick={loadTelegramVideos}><RefreshCw size={15}/> Làm mới</button></div>
       <label className="admin-check"><input type="checkbox" checked={bulkTelegramRightsConfirmed} onChange={event => setBulkTelegramRightsConfirmed(event.target.checked)}/> Đã kiểm tra quyền, đồng thuận và xác minh đủ 18 tuổi cho toàn bộ danh sách</label>
       <div className="admin-list-head">
