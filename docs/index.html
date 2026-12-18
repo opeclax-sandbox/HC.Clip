@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#09080c">
+  <meta name="description" content="Tài liệu hướng dẫn sử dụng, phát triển và triển khai HC.Clip.">
+  <title>HC.Clip Docs — Trung tâm tài liệu</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root{color-scheme:dark;--bg:#09080c;--panel:#110d13;--panel2:#171019;--line:#342433;--pink:#ff4fa3;--pink2:#ff83bd;--text:#f7f2f6;--muted:#ad9eaa;--mono:"DM Mono",monospace;--sans:Manrope,Arial,sans-serif}
+    *{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:100px}body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.75;overflow-x:hidden}a{color:var(--pink2);text-decoration:none}a:hover{color:#fff}button{font:inherit;cursor:pointer;border:1px solid #000;border-radius:0;background:var(--pink);color:#170b12;padding:9px 14px;font-weight:800}button:hover{background:var(--pink2)}:focus-visible{outline:2px solid var(--pink);outline-offset:3px}
+    .top{height:66px;position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:0 max(5vw,22px);border-bottom:1px solid var(--line);background:#09080cf2;backdrop-filter:blur(14px)}
+    .brand{display:flex;align-items:center;gap:10px;color:#fff;font-weight:800;letter-spacing:1.6px}.mark{display:grid;place-items:center;width:32px;height:32px;background:var(--pink);color:#190b13;font-size:12px;letter-spacing:-1px}.top-right{display:flex;gap:20px;align-items:center;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:1px}
+    .layout{display:grid;grid-template-columns:1fr;width:100%;max-width:100%;margin:0;min-height:calc(100vh - 66px)}
+    aside{display:none;position:fixed;z-index:30;inset:66px 0 0;width:min(86vw,340px);height:calc(100dvh - 66px);overflow:auto;padding:22px 18px 40px;background:var(--bg);border-right:1px solid var(--line)}aside.open{display:block}
+    .side-label{margin:20px 0 8px;color:var(--pink2);font-size:10px;font-weight:800;letter-spacing:1.8px;text-transform:uppercase}.side-link{display:block;padding:7px 10px;margin:2px 0;color:#b9abb6;border-left:2px solid transparent;font-size:12px}.side-link:hover,.side-link.active{background:#211421;color:#fff;border-left-color:var(--pink)}
+    main{width:100%;max-width:760px;min-width:0;margin:0 auto;padding:28px 18px 64px}
+    .eyebrow{color:var(--pink2);font:11px var(--mono);letter-spacing:2px;text-transform:uppercase}.hero{padding:18px 0 42px;border-bottom:1px solid var(--line)}h1{max-width:760px;margin:14px 0 18px;font-size:clamp(38px,6vw,68px);line-height:1.06;letter-spacing:-3px}h1 span{color:var(--pink)}.intro{max-width:670px;color:#c5b7c2;font-size:15px}.hero-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}.button-outline{display:inline-flex;align-items:center;padding:9px 14px;border:1px solid #000;background:transparent;color:#f6e9f1;font-size:12px;font-weight:800}.button-outline:hover{background:#211421}
+    .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:26px 0 0}.stat{padding:14px;border:1px solid var(--line);background:var(--panel)}.stat strong{display:block;color:var(--pink2);font-size:20px}.stat span{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:1px}
+    section{padding:42px 0 8px;border-bottom:1px solid var(--line)}.section-head{display:flex;align-items:baseline;gap:12px;margin-bottom:16px}.num{color:var(--pink);font:12px var(--mono)}h2{margin:0;font-size:25px;letter-spacing:-.7px}h3{margin:22px 0 8px;font-size:15px}p{color:#c2b5c0;margin:9px 0 14px}ul,ol{padding-left:20px;color:#c2b5c0}li{padding:3px 0}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.tile{padding:17px;border:1px solid var(--line);background:var(--panel)}.tile b{display:block;color:#fff;margin-bottom:5px}.tile p{margin:0;font-size:12px}.tag{display:inline-block;margin:0 5px 5px 0;padding:3px 7px;border:1px solid #59344d;color:#ffacd1;font:10px var(--mono)}
+    pre{position:relative;overflow:auto;padding:17px;border:1px solid var(--line);background:#060508;color:#f5dce9;font:12px/1.8 var(--mono)}code{font-family:var(--mono);color:#ffacd1}.copy{position:absolute;top:8px;right:8px;font-size:10px;padding:5px 9px}.callout{padding:14px 16px;border-left:2px solid var(--pink);background:#1b111a;color:#d9cbd6}.callout strong{color:#fff}.doc-links{display:grid;gap:9px}.doc-link{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 15px;border:1px solid var(--line);background:var(--panel);color:#f3e8f0}.doc-link small{display:block;color:var(--muted);font-size:11px}.doc-link:hover{border-color:var(--pink);background:#1b111a}.arrow{color:var(--pink);font-size:18px}
+    footer{padding:24px 0;color:#81727f;font-size:11px}.mobile-menu{display:block}
+    .zoom-tools{display:flex;align-items:center;gap:5px;margin-left:8px}.zoom-tools button{min-width:34px;padding:6px 9px;background:#171019;color:#fff;border:1px solid #000;font:11px var(--mono)}.zoom-tools button:hover{background:var(--pink);color:#190b13}.zoom-level{min-width:42px;text-align:center;color:#fff;font:10px var(--mono)}
+    .viewport-spec{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:26px}.viewport-card{padding:14px;border:1px solid var(--line);background:var(--panel)}.viewport-card b{display:block;margin-bottom:10px;font-size:11px;letter-spacing:1px}.ratio-stage{display:grid;place-items:center;width:100%;min-height:120px;background:#080609;border:1px solid #523047}.ratio-shape{display:grid;place-items:center;border:1px solid var(--pink);background:linear-gradient(145deg,#35152a,#120d15);color:#ffc0dc;font:10px var(--mono);text-align:center;padding:8px}.ratio-shape.mobile{width:auto;height:108px;aspect-ratio:2/3}.ratio-shape.desktop{display:none;width:min(100%,220px);aspect-ratio:16/9}
+    @media(max-width:800px){.top{gap:8px}.top-right{gap:6px}.zoom-tools{gap:3px;margin-left:0}.zoom-tools button{min-width:30px;padding:6px}.viewport-spec{grid-template-columns:1fr}.ratio-stage{min-height:110px}.ratio-shape.desktop{width:100%}}@media(max-width:420px){.top{height:60px}.brand{font-size:12px;letter-spacing:1px}.top-right{gap:4px}.zoom-tools{gap:2px}.zoom-tools button{min-width:25px;padding:5px 6px;font-size:10px}.zoom-level{min-width:32px;font-size:9px}h2{font-size:21px}.section-head{gap:8px}pre{padding:12px;font-size:10px}.copy{font-size:9px}.doc-link{padding:11px}.intro{font-size:13px}}
+    @media(max-width:800px){.top{padding:0 12px}.top-right{gap:7px}.top-right .hide-mobile{display:none}main{padding:24px 16px 56px}.stats{grid-template-columns:1fr}.grid{grid-template-columns:1fr}h1{font-size:clamp(32px,9vw,46px);letter-spacing:-1.5px}.hero{padding-top:8px}.hero-actions{gap:8px}.hero-actions a{font-size:10px}.zoom-tools button{min-width:28px;padding:5px}.zoom-level{min-width:36px}.top-right>a{display:none}.viewport-spec{grid-template-columns:1fr}.ratio-stage{min-height:140px}}
+  </style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../" aria-label="HC.Clip trang chủ"><span class="mark">HC</span><span>HC.CLIP <span style="color:var(--pink)">/ DOCS</span></span></a>
+  <div class="top-right"><span class="hide-mobile">TRUNG TÂM TÀI LIỆU</span><div class="zoom-tools" role="group" aria-label="Điều chỉnh kích thước nội dung"><button id="zoomOut" aria-label="Thu nhỏ">A−</button><span class="zoom-level" id="zoomLevel" aria-live="polite">100%</span><button id="zoomIn" aria-label="Phóng to">A+</button><button id="zoomReset" aria-label="Đặt lại kích thước">↺</button></div><a href="../">Mở HC.Clip ↗</a><button class="mobile-menu" id="menuBtn" aria-label="Hiện mục lục">MỤC LỤC</button></div>
+</header>
+<div class="layout">
+  <aside id="sidebar">
+    <div class="side-label">Bắt đầu</div>
+    <a class="side-link active" href="#overview">Tổng quan</a>
+    <a class="side-link" href="#quickstart">Chạy dự án</a>
+    <a class="side-link" href="#features">Tính năng</a>
+    <div class="side-label">Kỹ thuật</div>
+    <a class="side-link" href="#architecture">Kiến trúc</a>
+    <a class="side-link" href="#supabase">Supabase</a>
+    <a class="side-link" href="#admin">Quản trị nội dung</a>
+    <a class="side-link" href="#deploy">Triển khai</a>
+    <div class="side-label">Tài nguyên</div>
+    <a class="side-link" href="#resources">Tài liệu chi tiết</a>
+    <a class="side-link" href="#security">Bảo mật & bản quyền</a>
+  </aside>
+  <main>
+    <div class="hero" id="overview">
+      <div class="eyebrow">HC.CLIP — DOCUMENTATION / 2026</div>
+      <h1>Mọi thứ về <span>HC.Clip.</span><br>Ở cùng một nơi.</h1>
+      <p class="intro">Trung tâm hướng dẫn dành cho người sử dụng và nhà phát triển HC.Clip — từ khởi chạy dự án, cấu hình Supabase đến quản lý thư viện video và triển khai GitHub Pages.</p>
+      <div class="hero-actions"><a class="button-outline" href="../">MỞ TRANG CHỦ ↗</a><a class="button-outline" href="#quickstart">BẮT ĐẦU NHANH ↓</a></div>
+      <div class="stats"><div class="stat"><strong>React + Vite</strong><span>Nền tảng giao diện</span></div><div class="stat"><strong>Supabase</strong><span>Dữ liệu & xác thực</span></div><div class="stat"><strong>GitHub Pages</strong><span>Hosting tĩnh</span></div></div>
+      <div class="viewport-spec" aria-label="Tỷ lệ hiển thị đáp ứng">
+        <div class="viewport-card"><b>MOBILE · 6:9 (2:3)</b><div class="ratio-stage"><div class="ratio-shape mobile">PORTRAIT<br>2:3</div></div></div>
+        
+      </div>
+    </div>
+    <section id="quickstart">
+      <div class="section-head"><span class="num">01</span><h2>Chạy dự án</h2></div>
+      <p>Yêu cầu Node.js 20 trở lên và Git. Clone repository, cài dependencies rồi chạy máy chủ phát triển:</p>
+      <pre><button class="copy" data-copy="git clone https://github.com/websitexcode/HC.Clip.git&#10;cd HC.Clip&#10;npm install&#10;npm run dev">SAO CHÉP</button><code>git clone https://github.com/websitexcode/HC.Clip.git
+cd HC.Clip
+npm install
+npm run dev</code></pre>
+      <p>Vite hiển thị địa chỉ local trong terminal (mặc định <code>http://localhost:5173</code>). Tạo bản build để kiểm tra trước khi phát hành:</p>
+      <pre><button class="copy" data-copy="npm run build&#10;npm run preview">SAO CHÉP</button><code>npm run build
+npm run preview</code></pre>
+      <div class="callout"><strong>Lưu ý:</strong> Muốn bật đăng nhập và dữ liệu thật, cần cấu hình biến môi trường Supabase theo <a href="../.env.example">.env.example</a> và áp dụng các migration tương ứng.</div>
+    </section>
+    <section id="features">
+      <div class="section-head"><span class="num">02</span><h2>Tính năng chính</h2></div>
+      <div class="grid">
+        <div class="tile"><b>Khám phá thư viện</b><p>Trang chủ dạng streaming, nội dung nổi bật, danh mục thể loại và tìm kiếm theo tiêu đề.</p></div>
+        <div class="tile"><b>Trình phát video</b><p>Modal phát video demo, hỗ trợ hiển thị đúng tỷ lệ khung hình ngang và dọc.</p></div>
+        <div class="tile"><b>Tài khoản</b><p>Giao diện đăng ký, đăng nhập email/mật khẩu và quy trình đặt lại mật khẩu qua Supabase Auth.</p></div>
+        <div class="tile"><b>Admin Studio</b><p>Quản lý metadata, poster và video; chỉnh sửa, xuất bản, ẩn hoặc lưu trữ nội dung.</p></div>
+      </div>
+    </section>
+    <section id="architecture">
+      <div class="section-head"><span class="num">03</span><h2>Kiến trúc dự án</h2></div>
+      <p>HC.Clip là ứng dụng web React được build bằng Vite. Supabase cung cấp nền tảng backend cho xác thực, PostgreSQL và lưu trữ media.</p>
+      <div class="grid">
+        <div class="tile"><b>Frontend</b><p><span class="tag">React 18</span><span class="tag">Vite 6</span><span class="tag">CSS</span><br>Giao diện, catalog, tìm kiếm, player và Admin Studio.</p></div>
+        <div class="tile"><b>Backend</b><p><span class="tag">Supabase Auth</span><span class="tag">Postgres</span><span class="tag">Storage</span><br>Profiles, videos, favorites, watch progress và chính sách RLS.</p></div>
+      </div>
+      <h3>Cấu trúc quan trọng</h3>
+      <pre><code>src/
+  App.jsx              # Ứng dụng và điều hướng
+  data/catalog.js      # Dữ liệu catalog demo
+  styles.css           # Hệ thống giao diện
+  components/          # Các thành phần giao diện
+supabase/
+  migrations/          # SQL schema và chính sách bảo mật
+docs/                  # Tài liệu dự án</code></pre>
+    </section>
+    <section id="supabase">
+      <div class="section-head"><span class="num">04</span><h2>Cấu hình Supabase</h2></div>
+      <p>Thiết lập URL dự án và publishable key trong file môi trường cục bộ. Không đưa secret key hoặc service role key vào frontend hay repository.</p>
+      <pre><code>VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=YOUR_PUBLISHABLE_KEY</code></pre>
+      <p>Schema nền tảng gồm các bảng <code>profiles</code>, <code>videos</code>, <code>favorites</code> và <code>watch_progress</code>. Storage bucket <code>video-assets</code> được thiết kế ở chế độ private; quyền truy cập được kiểm soát bằng signed URL và Row Level Security.</p>
+      <div class="callout"><strong>Quan trọng:</strong> Chỉ dùng publishable key ở phía trình duyệt. Không chia sẻ mật khẩu database, access token hoặc service_role key. Xem hướng dẫn backend để cấu hình redirect URL, migration và quyền admin.</div>
+    </section>
+    <section id="admin">
+      <div class="section-head"><span class="num">05</span><h2>Quản trị nội dung</h2></div>
+      <ol>
+        <li>Đăng nhập bằng tài khoản đã được cấp quyền quản trị.</li>
+        <li>Mở Admin Studio từ giao diện ứng dụng.</li>
+        <li>Thêm thông tin video: tiêu đề, mô tả, thể loại và metadata.</li>
+        <li>Tải poster/video lên Storage rồi kiểm tra nội dung trước khi xuất bản.</li>
+        <li>Dùng trạng thái publish/unpublish hoặc archive để quản lý hiển thị.</li>
+      </ol>
+      <p>Chỉ tải lên nội dung mà bạn sở hữu hoặc có quyền phân phối. Với thư viện video lớn, nên cân nhắc upload resumable và dịch vụ phân phối video/HLS chuyên dụng.</p>
+    </section>
+    <section id="deploy">
+      <div class="section-head"><span class="num">06</span><h2>Triển khai GitHub Pages</h2></div>
+      <p>Workflow <code>.github/workflows/static.yml</code> build ứng dụng bằng Node.js 20, xuất bản thư mục <code>dist</code> lên GitHub Pages khi có push vào nhánh <code>main</code>.</p>
+      <ol>
+        <li>Đẩy thay đổi lên nhánh <code>main</code>.</li>
+        <li>Mở tab Actions của repository và theo dõi workflow Deploy HC.Clip to GitHub Pages.</li>
+        <li>Chờ job build và deploy hoàn tất thành công.</li>
+        <li>Mở trang web và tải lại để kiểm tra phiên bản mới.</li>
+      </ol>
+      <p>Trang chủ: <a href="../">websitexcode.github.io/HC.Clip/</a></p>
+    </section>
+    <section id="resources">
+      <div class="section-head"><span class="num">07</span><h2>Tài liệu chi tiết</h2></div>
+      <div class="doc-links">
+        <a class="doc-link" href="./architecture.md"><span><b>Architecture</b><small>Sơ đồ kiến trúc và định hướng kỹ thuật</small></span><span class="arrow">↗</span></a>
+        <a class="doc-link" href="./backend-setup.md"><span><b>Backend setup</b><small>Hướng dẫn cấu hình Supabase, Auth và database</small></span><span class="arrow">↗</span></a>
+        <a class="doc-link" href="./metadata-collection.md"><span><b>Metadata collection</b><small>Ghi chú nghiên cứu metadata độc lập với catalog</small></span><span class="arrow">↗</span></a>
+        <a class="doc-link" href="../README.md"><span><b>README</b><small>Tổng quan repository và lệnh phát triển</small></span><span class="arrow">↗</span></a>
+      </div>
+    </section>
+    <section id="security">
+      <div class="section-head"><span class="num">08</span><h2>Bảo mật & bản quyền</h2></div>
+      <ul>
+        <li>Bật RLS và chỉ cấp quyền tối thiểu cần thiết cho từng vai trò.</li>
+        <li>Không commit file .env.local, secret key hoặc thông tin xác thực.</li>
+        <li>Kiểm tra quyền truy cập Storage và trạng thái publish trước khi phát hành media.</li>
+        <li>Chỉ sử dụng video, hình ảnh và metadata mà bạn có quyền sử dụng.</li>
+        <li>Nội dung mẫu trong catalog và video sample chỉ phục vụ minh họa, không phải thư viện nội dung sản xuất.</li>
+      </ul>
+      <p>Mã nguồn được quản lý trong <a href="https://github.com/websitexcode/HC.Clip">repository HC.Clip</a>. Xem file LICENSE trong repository để biết điều khoản áp dụng.</p>
+    </section>
+    <footer>© 2026 HC.Clip Documentation <span style="color:var(--pink)">—</span> Made for creators and builders.</footer>
+  </main>
+</div>
+<script>
+  document.querySelectorAll('[data-copy]').forEach(button=>button.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(button.dataset.copy);button.textContent='ĐÃ CHÉP';setTimeout(()=>button.textContent='SAO CHÉP',1600)}catch{button.textContent='KHÔNG THỂ CHÉP'}}));
+  // Site-wide content zoom: 80%–140%, remembered on this device.
+  const zoomLabel=document.getElementById('zoomLevel');
+  let pageZoom=Number(localStorage.getItem('hcclip-docs-zoom'))||1;
+  const renderZoom=()=>{pageZoom=Math.min(1.4,Math.max(.8,pageZoom));document.documentElement.style.setProperty('--page-zoom',pageZoom);document.body.style.fontSize=(14*pageZoom)+'px';zoomLabel.textContent=Math.round(pageZoom*100)+'%';localStorage.setItem('hcclip-docs-zoom',String(pageZoom))};
+  document.getElementById('zoomIn').addEventListener('click',()=>{pageZoom+=.1;renderZoom()});
+  document.getElementById('zoomOut').addEventListener('click',()=>{pageZoom-=.1;renderZoom()});
+  document.getElementById('zoomReset').addEventListener('click',()=>{pageZoom=1;renderZoom()});
+  renderZoom();
+  const links=[...document.querySelectorAll('.side-link')];
+  const sections=links.map(link=>document.querySelector(link.getAttribute('href'))).filter(Boolean);
+  const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting){links.forEach(link=>link.classList.toggle('active',link.hash==='#'+entry.target.id))}}),{rootMargin:'-20% 0px -65% 0px'});
+  sections.forEach(section=>observer.observe(section));
+  const menuButton=document.getElementById('menuBtn');
+  const sidebar=document.getElementById('sidebar');
+  menuButton?.addEventListener('click',()=>sidebar.classList.toggle('open'));
+  sidebar?.querySelectorAll('a').forEach(link=>link.addEventListener('click',()=>sidebar.classList.remove('open')));
+</script>
+</body>
+</html>

@@ -33,7 +33,23 @@ Do not expose admin-role changes through public signup or client-side metadata.
 
 In **Authentication → URL Configuration**, set the Site URL to the deployed HC.Clip URL and add local/deployed callback URLs to the Redirect URLs allowlist. This must be completed after choosing the hosting domain.
 
-## 5. Local development
+## 5. Telegram admin dashboard
+
+The admin dashboard uses Telegram OpenID Connect. Configure the Telegram Login/OIDC client and register this exact callback URL with Telegram:
+
+```text
+https://sidvcjgfdnmspvwwalmj.supabase.co/functions/v1/telegram-dashboard?action=callback
+```
+
+Set these Supabase Edge Function secrets for `telegram-dashboard`:
+
+- `TELEGRAM_OIDC_CLIENT_ID` and `TELEGRAM_OIDC_CLIENT_SECRET`: credentials from the Telegram OIDC client
+- `TELEGRAM_OIDC_REDIRECT_URI`: the registered callback URL above (must match exactly)
+- `HC_CLIP_SITE_URL`: deployed HC.Clip base URL, for example `https://websitexcode.github.io/HC.Clip`
+
+The function validates Telegram's signed ID token and only grants access to the configured administrator's Telegram account. Keep the OIDC client secret and Supabase service-role key server-side; never add them to `.env.local` variables prefixed with `VITE_`.
+
+## 6. Local development
 
 ```bash
 cp .env.example .env.local
