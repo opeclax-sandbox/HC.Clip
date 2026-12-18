@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Hls from "hls.js";
-import { Bell, Check, ChevronDown, ChevronRight, Clapperboard, Info, Menu, Play, Plus, Search, Sparkles, ThumbsUp, Volume2, X } from "lucide-react";
+import { Bell, Check, ChevronDown, ChevronRight, Clapperboard, Info, Maximize, Menu, Play, Plus, Search, Settings, Sparkles, ThumbsUp, Upload, Volume2, X } from "lucide-react";
 import { catalog, categories } from "./data/catalog.js";
 import AuthModal from "./components/AuthModal.jsx";
 import AdminPanel from "./components/AdminPanel.jsx";
 import AdminLoginPage from "./components/AdminLoginPage.jsx";
 import TelegramReader from "./components/TelegramReader.jsx";
+import BotDashboard from "./components/BotDashboard.jsx";
 import { isSupabaseConfigured, supabase } from "./lib/supabase.js";
 import { getPublishedVideos, getVideoPlaybackUrl } from "./lib/catalog.js";
 
@@ -30,6 +31,12 @@ function App() {
   const [resolvedSourceUrl, setResolvedSourceUrl] = useState("");
   const [playbackError, setPlaybackError] = useState("");
   const videoElementRef = useRef(null);
+  const videoStageRef = useRef(null);
+  const hlsInstanceRef = useRef(null);
+  const [qualityLevels, setQualityLevels] = useState([]);
+  const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
+  const [activeQuality, setActiveQuality] = useState(-1);
+  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
   const [user, setUser] = useState(null);
   const [ageConfirmed, setAgeConfirmed] = useState(() => {
     try { return window.localStorage.getItem("hcclip-age-confirmed") === "yes"; }
@@ -38,11 +45,13 @@ function App() {
   const [ageDenied, setAgeDenied] = useState(false);
   const [adminRoute, setAdminRoute] = useState(() => window.location.hash === "#/admin" || new URLSearchParams(window.location.search).get("admin") === "1");
   const [telegramRoute, setTelegramRoute] = useState(() => window.location.hash === "#/telegram");
+  const [botRoute, setBotRoute] = useState(() => window.location.hash === "#/bot");
 
   useEffect(() => {
     const syncRoute = () => {
       setAdminRoute(window.location.hash === "#/admin" || new URLSearchParams(window.location.search).get("admin") === "1");
       setTelegramRoute(window.location.hash === "#/telegram");
+      setBotRoute(window.location.hash === "#/bot");
     };
     window.addEventListener("hashchange", syncRoute);
     return () => window.removeEventListener("hashchange", syncRoute);
@@ -80,19 +89,36 @@ function App() {
   useEffect(() => {
     if (!isSupabaseConfigured) return;
     let alive = true;
-    getPublishedVideos().then(async rows => {
-      const mapped = await Promise.all(rows.map(async row => {
-        let image = "";
-        if (row.poster_path) {
-          if (/^https?:\/\//i.test(row.poster_path)) image = row.poster_path;
-          else { try { image = await getVideoPlaybackUrl(row.poster_path, 1800); } catch { /* poster optional */ } }
-        }
-        return { ...row, image: image || catalog[0].image, year: row.release_year || "—", match: "HC.CLIP", duration: row.duration_seconds ? `${Math.floor(row.duration_seconds / 60)} phút` : "Video", };
-      }));
-      if (alive) setRemoteCatalog(mapped);
-    }).catch(() => { if (alive) setRemoteCatalog([]); });
-    return () => { alive = false; };
-  }, []);
+    let refreshing = false;
+    const refreshPublishedCatalog = async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const rows = await getPublishedVideos();
+        const mapped = await Promise.all(rows.map(async row => {
+          let image = "";
+          if (row.poster_path) {
+            if (/^https?:\/\//i.test(row.poster_path)) image = row.poster_path;
+            else { try { image = await getVideoPlaybackUrl(row.poster_path, 1800); } catch { /* poster optional */ } }
+          }
+          return { ...row, image, year: row.release_year || "—", match: "HC.CLIP", duration: row.duration_seconds ? `${Math.floor(row.duration_seconds / 60)} phút` : "Video" };
+        }));
+        if (alive) setRemoteCatalog(mapped);
+      } catch {
+        if (alive && remoteCatalog === null) setRemoteCatalog([]);
+      } finally { refreshing = false; }
+    };
+    refreshPublishedCatalog();
+    const interval = window.setInterval(refreshPublishedCatalog, 30000);
+    const channel = supabase.channel("hcclip-homepage-published")
+      .on("postgres_changes", { event: "*", schema: "public", table: "videos" }, refreshPublishedCatalog)
+      .subscribe();
+    return () => {
+      alive = false;
+      window.clearInterval(interval);
+      supabase.removeChannel(channel);
+    };
+  }, [isSupabaseConfigured]);
 
   useEffect(() => {
     let alive = true;
@@ -108,13 +134,16 @@ function App() {
         supabase.from("video_episodes").select("id,title,episode_number").eq("video_id", selected.id).order("episode_number")
       ]);
       if (!alive) return;
-      if (sourceError && sourceError.code !== "42P01") throw sourceError;
-      setPlaybackSources(sources || []); setEpisodes(episodeRows || []);
+      // Anonymous viewers may read published videos but not the admin source table.
+      // Fall back to the published videos.video_path field when source rows are RLS-hidden.
+      if (sourceError && sourceError.code !== "42P01" && sourceError.code !== "42501") throw sourceError;
+      const visibleSources = sourceError?.code === "42501" ? [] : (sources || []);
+      setPlaybackSources(visibleSources); setEpisodes(episodeRows || []);
       // Series without a standalone source open on their first episode.
-      if (!(sources || []).some(source => !source.episode_id) && episodeRows?.length) {
+      if (!visibleSources.some(source => !source.episode_id) && episodeRows?.length) {
         setActiveEpisode(episodeRows[0].id);
       }
-      if (!sources?.length && selected.video_path) setPlaybackUrl(/^https?:\/\//i.test(selected.video_path) ? selected.video_path : await getVideoPlaybackUrl(selected.video_path, 1800));
+      if (!visibleSources.length && selected.video_path) setPlaybackUrl(/^https?:\/\//i.test(selected.video_path) ? selected.video_path : await getVideoPlaybackUrl(selected.video_path, 1800));
     }
     loadPlayback().catch(() => { if (alive) setPlaybackUrl(""); });
     return () => { alive = false; };
@@ -153,6 +182,9 @@ function App() {
 
   useEffect(() => {
     const video = videoElementRef.current;
+    setQualityLevels([]);
+    setActiveQuality(-1);
+    setIsVideoPlaying(false);
     if (!video || !currentPlaybackUrl || currentSource?.source_type === "embed") return undefined;
     if (!isHlsSource) { video.src = currentPlaybackUrl; return undefined; }
     if (video.canPlayType("application/vnd.apple.mpegurl")) { video.src = currentPlaybackUrl; return undefined; }
@@ -161,18 +193,26 @@ function App() {
       return undefined;
     }
     const hls = new Hls({ enableWorker: true, lowLatencyMode: false });
+    hlsInstanceRef.current = hls;
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      setQualityLevels(hls.levels.map((level, index) => ({ index, height: level.height, bitrate: level.bitrate })));
+    });
     hls.loadSource(currentPlaybackUrl);
     hls.attachMedia(video);
     hls.on(Hls.Events.ERROR, (_event, data) => {
       if (data.fatal) {
         hls.destroy();
+        hlsInstanceRef.current = null;
         advancePlaybackSource();
       }
     });
-    return () => hls.destroy();
+    return () => {
+      hls.destroy();
+      if (hlsInstanceRef.current === hls) hlsInstanceRef.current = null;
+    };
   }, [currentPlaybackUrl, currentSource?.id, currentSource?.source_type, isHlsSource]);
 
-  if (!ageConfirmed && !adminRoute) {
+  if (!ageConfirmed && !adminRoute && !botRoute) {
     return <main className="age-gate" role="dialog" aria-modal="true" aria-labelledby="age-gate-title">
       <section className="age-gate-card">
         <div className="age-gate-mark">18+</div>
@@ -193,8 +233,9 @@ function App() {
     </main>;
   }
 
-  if (adminRoute) return <AdminLoginPage onBack={() => { window.location.hash = ""; setAdminRoute(false); }} />;
-  if (telegramRoute) return <TelegramReader onBack={() => { window.location.hash = ""; setTelegramRoute(false); }} />;
+  if (adminRoute) return <AdminLoginPage onBack={() => { window.location.hash = ""; setAdminRoute(false); }} renderAuthorized={() => <BotDashboard onBack={() => { window.location.hash = ""; setAdminRoute(false); }} />} />;
+  if (botRoute) return <AdminLoginPage onBack={() => { window.location.hash = ""; setBotRoute(false); }} renderAuthorized={() => <BotDashboard onBack={() => { window.location.hash = ""; setBotRoute(false); }} />} />;
+  if (telegramRoute) return <TelegramReader isAdmin={isAdmin} onBack={() => { window.location.hash = ""; setTelegramRoute(false); }} />;
 
   return <div className="app-shell">
     <header className="topbar">
@@ -204,6 +245,7 @@ function App() {
         <button className={!showSaved && activeCategory === "Tất cả" ? "nav-active" : ""} onClick={() => {setShowSaved(false);setActiveCategory("Tất cả");}}>Trang chủ</button>
         <button onClick={() => {setShowSaved(false);setActiveCategory("Documentary");}}>Khám phá</button>
         <button onClick={() => { window.location.hash = "/telegram"; setTelegramRoute(true); }}>Telegram Reader</button>
+        {isAdmin && <button onClick={() => { window.location.hash = "/bot"; setBotRoute(true); }}>Bot Dashboard</button>}
         <button className={showSaved ? "nav-active" : ""} onClick={() => setShowSaved(true)}>Danh sách của tôi</button>
       </nav>
       <div className="top-actions">
@@ -212,13 +254,13 @@ function App() {
           {searchOpen && <input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder="Tên phim, thể loại..." />}
         </div>
         <button className="icon-btn notification" aria-label="Thông báo"><Bell size={19}/></button>
-        {isAdmin && <button className="admin-shortcut" onClick={() => setAdminOpen(true)}>Admin</button>}
+        {isAdmin && <button className="admin-shortcut" onClick={() => setAdminOpen(true)}><Upload size={14}/> Tải video</button>}
         <button className="profile" onClick={() => setAuthOpen(true)} aria-label="Tài khoản"><span>{user?.email?.[0]?.toUpperCase() || "H"}</span><ChevronDown size={14}/></button>
       </div>
     </header>
 
     <main>
-      {featured && !showSaved && !query && activeCategory === "Tất cả" && <section className="hero" style={{backgroundImage: `linear-gradient(90deg, #090909 0%, rgba(9,9,9,.78) 38%, rgba(9,9,9,.12) 78%), linear-gradient(0deg, #090909 0%, transparent 38%), url(${featured.image})`}}>
+      {featured && !showSaved && !query && activeCategory === "Tất cả" && <section className="hero" style={{backgroundImage: featured.image ? `linear-gradient(90deg, #090909 0%, rgba(9,9,9,.78) 38%, rgba(9,9,9,.12) 78%), linear-gradient(0deg, #090909 0%, transparent 38%), url(${featured.image})` : `linear-gradient(135deg, #211522, #09080c)`}}>
         <div className="hero-content">
           <div className="eyebrow"><Sparkles size={14}/> HC.CLIP ORIGINAL</div>
           <div className="hero-kicker">PHIM NỔI BẬT</div>
@@ -233,6 +275,12 @@ function App() {
         <div className="hero-bottom"><span>01 <i/> 04</span><span className="sound"><Volume2 size={17}/> Âm thanh</span></div>
       </section>}
 
+      {isAdmin && <section className="home-upload-cta">
+        <div className="home-upload-icon"><Upload size={22}/></div>
+        <div className="home-upload-copy"><span>KHU VỰC QUẢN TRỊ</span><h2>Đăng video mới lên HC.Clip</h2><p>Tải video MP4, WebM hoặc MOV, thêm poster và thông tin. Nội dung mới sẽ lưu ở bản nháp để bạn kiểm tra trước khi xuất bản.</p></div>
+        <button className="home-upload-button" onClick={() => setAdminOpen(true)}><Upload size={17}/> Tải video lên</button>
+      </section>}
+
       <section className="catalog-section">
         <div className="section-heading">
           <div><p className="section-kicker">{showSaved ? "THƯ VIỆN CÁ NHÂN" : "TUYỂN CHỌN DÀNH CHO BẠN"}</p><h2>{showSaved ? "Danh sách của tôi" : query ? "Kết quả tìm kiếm" : activeCategory === "Tất cả" ? "Đang thịnh hành" : activeCategory}</h2></div>
@@ -241,7 +289,7 @@ function App() {
         <div className="category-strip">{categories.map(cat => <button key={cat} className={activeCategory === cat && !showSaved ? "chip selected" : "chip"} onClick={() => {setActiveCategory(cat);setShowSaved(false);}}>{cat}</button>)}</div>
         <div className="movie-grid">
           {visible.map((item, index) => <article className="movie-card" key={item.id} style={{animationDelay: `${index * 45}ms`}}>
-            <button className="poster" onClick={() => setSelected(item)} style={{backgroundImage: `url(${item.image})`}}>
+            <button className="poster" onClick={() => setSelected(item)} style={{backgroundImage: item.image ? `url(${item.image})` : `linear-gradient(135deg, #241722, #0b0a0d)`}}>
               <span className="poster-shade"/><span className="play-circle"><Play fill="currentColor" size={19}/></span><span className="poster-tag">{item.genre}</span>
             </button>
             <div className="card-info"><div><h3>{item.title}</h3><p><span>{item.match}</span><span>{item.year}</span><span>{item.duration}</span></p></div>
@@ -258,13 +306,13 @@ function App() {
     <footer><a className="footer-brand" href="#">HC.CLIP</a><span>© 2026 HC.Clip · {isSupabaseConfigured ? "Backend đã cấu hình" : "Demo giao diện"}</span><span>Chỉ phát nội dung đã được kiểm duyệt và cấp quyền.</span><a className="footer-admin-link" href="#/admin">Đăng nhập quản trị</a></footer>
 
     {authOpen && <AuthModal user={user} onClose={() => setAuthOpen(false)} onSignedOut={() => {setUser(null);setIsAdmin(false);}} />}
-    {adminOpen && isAdmin && <AdminPanel onClose={() => setAdminOpen(false)} />}
+    {adminOpen && isAdmin && <AdminPanel focusUpload onClose={() => setAdminOpen(false)} />}
     {selected && <div className="modal-backdrop" role="presentation" onMouseDown={e => {if(e.target === e.currentTarget) setSelected(null);}}>
       <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.title}>
         <button className="modal-close" onClick={() => setSelected(null)} aria-label="Đóng"><X/></button>
-        <div className="video-stage">{currentSource?.source_type === "embed"
+        <div className="video-stage" ref={videoStageRef}>{currentSource?.source_type === "embed"
           ? <iframe title={selected.title} src={currentPlaybackUrl} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/>
-          : <video ref={videoElementRef} key={currentSource?.id || currentPlaybackUrl} controls autoPlay playsInline poster={selected.image} src={!currentSource && !isHlsSource ? currentPlaybackUrl || undefined : undefined} onError={advancePlaybackSource}>Trình duyệt không hỗ trợ video.</video>}</div>
+          : <><video ref={videoElementRef} key={currentSource?.id || currentPlaybackUrl} controls autoPlay playsInline onPlay={() => setIsVideoPlaying(true)} onPause={() => setIsVideoPlaying(false)} poster={selected.image} src={!currentSource && !isHlsSource ? currentPlaybackUrl || undefined : undefined} onError={advancePlaybackSource}>Trình duyệt không hỗ trợ video.</video><div className="hc-player-brand">HC.CLIP</div><div className="hc-player-tools"><button className="hc-player-tool hc-play-tool" onClick={async () => { const video = videoElementRef.current; if (!video) return; if (video.paused) { try { await video.play(); } catch { setPlaybackError("Không thể phát video này."); } } else video.pause(); }} aria-label={isVideoPlaying ? "Tạm dừng" : "Phát video"}>{isVideoPlaying ? "Ⅱ" : <Play size={16} fill="currentColor"/>}<span>{isVideoPlaying ? "Tạm dừng" : "Phát HC.CLIP"}</span></button><div className="hc-quality-wrap"><button className="hc-player-tool" onClick={() => setQualityMenuOpen(open => !open)} aria-label="Cài đặt chất lượng"><Settings size={17}/><span>Cài đặt</span></button>{qualityMenuOpen && <div className="hc-quality-menu"><strong>Chất lượng phát</strong><button className={activeQuality === -1 ? "active" : ""} onClick={() => { if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = -1; setActiveQuality(-1); setQualityMenuOpen(false); }}>Tự động</button>{qualityLevels.map(level => <button key={level.index} className={activeQuality === level.index ? "active" : ""} onClick={() => { if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = level.index; setActiveQuality(level.index); setQualityMenuOpen(false); }}>{level.height ? `${level.height}p` : `${Math.round(level.bitrate / 1000)} kbps`}</button>)}{qualityLevels.length === 0 && <small>Chất lượng do trình duyệt/nguồn video quyết định.</small>}</div>}</div><button className="hc-player-tool" onClick={() => { const stage = videoStageRef.current; if (stage?.requestFullscreen) stage.requestFullscreen(); else videoElementRef.current?.webkitEnterFullscreen?.(); }} aria-label="Toàn màn hình"><Maximize size={17}/><span>Phóng to</span></button></div></>}</div>
         {playbackError && <p className="admin-alert error" role="status">{playbackError}</p>}
         {(episodes.length > 0 || currentSources.length > 1) && <div className="player-source-controls">
           {episodes.length > 0 && <label>Tập phim <select value={activeEpisode} onChange={event => { setActiveEpisode(event.target.value); setActiveSourceIndex(0); }}>

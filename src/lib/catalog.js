@@ -1,4 +1,5 @@
 import { requireSupabase } from "./supabase.js";
+import { validateVideoUpload } from "./uploadPolicy.js";
 
 export async function getPublishedVideos() {
   const client = requireSupabase();
@@ -45,6 +46,10 @@ export async function deleteVideo(id) {
 
 export async function uploadVideoAsset(file, folder = "videos") {
   const client = requireSupabase();
+  if (folder === "videos") {
+    const validation = validateVideoUpload(file);
+    if (!validation.ok) throw new Error(validation.error);
+  }
   const safeName = file.name.normalize("NFKD").replace(/[^a-zA-Z0-9._-]/g, "-");
   const path = `${folder}/${crypto.randomUUID()}-${safeName}`;
   const { data, error } = await client.storage

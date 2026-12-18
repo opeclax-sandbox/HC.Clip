@@ -6,11 +6,50 @@ import { createVideo, deleteVideo, updateVideo, uploadVideoAsset } from "../lib/
 import { parseExternalCatalog, parseSourceUrlList } from "../lib/externalCatalog.js";
 import { reviewSourceUrls } from "../lib/sourceReview.js";
 import { fetchProviderCatalog } from "../lib/providerAdapters.js";
+import { validateVideoUpload, MAX_VIDEO_UPLOAD_BYTES } from "../lib/uploadPolicy.js";
 
 const emptyForm = { title: "", slug: "", description: "", genre: "Drama", release_year: new Date().getFullYear(), duration_seconds: "", rating: "13+", status: "draft", poster_path: "", video_path: "" };
 const slugify = value => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const TELEGRAM_MEDIA_URL = `${supabase?.supabaseUrl || ""}/functions/v1/telegram-media`;
-const telegramMediaUrl = fileId => `${TELEGRAM_MEDIA_URL}?file_id=${encodeURIComponent(fileId)}`;
+async function getAdminSessionToken() {
+  const telegramToken = localStorage.getItem("hcclip_telegram_admin_session");
+  if (telegramToken) return telegramToken;
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token || "";
+}
+async function requestTelegramImport(postId) {
+  const token = await getAdminSessionToken();
+  if (!token) throw new Error("Phiên quản trị đã hết hạn. Hãy đăng nhập lại.");
+  const { data, error } = await supabase.functions.invoke("telegram-dashboard", {
+    body: { action: "import", post_id: String(postId), rights_confirmed: true },
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (error) throw new Error(error.message || "Không thể nhập video Telegram.");
+  if (!data?.ok || !data.video_id) throw new Error(data?.error || "Telegram không tạo được bản nháp.");
+  return data.video_id;
+}
+async function createPosterFromVideo(file) {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const video = document.createElement("video");
+    video.muted = true; video.playsInline = true; video.preload = "auto"; video.src = objectUrl;
+    await new Promise((resolve, reject) => {
+      video.onloadeddata = resolve;
+      video.onerror = () => reject(new Error("Không đọc được khung hình video."));
+    });
+    if (video.duration > 1) {
+      video.currentTime = Math.min(1, video.duration / 3);
+      await new Promise(resolve => { video.onseeked = resolve; setTimeout(resolve, 1200); });
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.min(video.videoWidth || 640, 1280);
+    canvas.height = Math.round(canvas.width * (video.videoHeight || 360) / (video.videoWidth || 640));
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/webp", 0.82));
+    return blob ? new File([blob], `${file.name.replace(/\.[^.]+$/, "") || "hcclip"}-poster.webp`, { type: "image/webp" }) : null;
+  } catch { return null; }
+  finally { URL.revokeObjectURL(objectUrl); }
+}
+
 const isValidPreviewUrl = value => {
   const trimmed = value.trim();
   try {
@@ -21,12 +60,11 @@ const isValidPreviewUrl = value => {
   }
 };
 
-export default function AdminPanel({ onClose }) {
+export default function AdminPanel({ onClose, focusUpload = false }) {
   const [items, setItems] = useState([]);
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState(null);
   const [videoFile, setVideoFile] = useState(null);
-  const [posterFile, setPosterFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -41,9 +79,20 @@ export default function AdminPanel({ onClose }) {
   const [telegramLoading, setTelegramLoading] = useState(false);
   const [telegramRightsConfirmedIds, setTelegramRightsConfirmedIds] = useState([]);
   const [importingTelegramId, setImportingTelegramId] = useState(null);
-  const [previewUrl, setPreviewUrl] = useState("https://shark.hdcdn.store/1796939207/jLMWoK3RKZnjGUIyM0M-sA/hls/1264243/index.m3u8");
+  const [bulkTelegramRightsConfirmed, setBulkTelegramRightsConfirmed] = useState(false);
+  const [importingAllTelegram, setImportingAllTelegram] = useState(false);
+  const [publishingAllTelegram, setPublishingAllTelegram] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState("");
   const [activePreviewUrl, setActivePreviewUrl] = useState("");
   const previewRef = useRef(null);
+
+  useEffect(() => {
+    if (!focusUpload) return undefined;
+    const timer = window.setTimeout(() => {
+      document.getElementById("admin-video-editor")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [focusUpload]);
 
   useEffect(() => {
     const video = previewRef.current;
@@ -194,21 +243,21 @@ export default function AdminPanel({ onClose }) {
   async function loadTelegramVideos() {
     if (!supabase?.supabaseUrl) return;
     setTelegramLoading(true);
-    const { data: imported, error: importedError } = await supabase.from("videos")
-      .select("telegram_post_id").not("telegram_post_id", "is", null);
-    if (importedError) {
-      setError(`Không kiểm tra được video đã nhập: ${importedError.message}`);
+    try {
+      const token = await getAdminSessionToken();
+      if (!token) throw new Error("Phiên quản trị đã hết hạn. Hãy đăng nhập lại.");
+      const { data, error } = await supabase.functions.invoke("telegram-dashboard", {
+        body: { action: "queue" },
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error || "Không tải được hàng chờ Telegram.");
+      setTelegramPosts(data.posts || []);
+    } catch (e) {
+      setError(`Không tải được video Telegram: ${e.message || "Lỗi máy chủ"}`);
+    } finally {
       setTelegramLoading(false);
-      return;
     }
-    const importedIds = new Set((imported || []).map(item => String(item.telegram_post_id)));
-    const { data, error: queryError } = await supabase.from("telegram_posts")
-      .select("id,chat_id,message_id,message_date,media_file_id,mime_type")
-      .eq("media_type", "video").not("media_file_id", "is", null)
-      .order("message_date", { ascending: false }).limit(100);
-    if (queryError) setError(`Không tải được video Telegram: ${queryError.message}`);
-    else setTelegramPosts((data || []).filter(post => !importedIds.has(String(post.id))));
-    setTelegramLoading(false);
   }
 
   async function importTelegramPost(post) {
@@ -218,13 +267,7 @@ export default function AdminPanel({ onClose }) {
     }
     setImportingTelegramId(post.id); setError(""); setNotice("");
     try {
-      const sourceUrl = telegramMediaUrl(post.media_file_id);
-      const { data: videoId, error: importError } = await supabase.rpc("import_telegram_video", {
-        p_post_id: post.id,
-        p_media_url: sourceUrl,
-        p_rights_confirmed: true
-      });
-      if (importError) throw importError;
+      const videoId = await requestTelegramImport(post.id);
       setTelegramPosts(current => current.filter(item => String(item.id) !== String(post.id)));
       setTelegramRightsConfirmedIds(current => current.filter(id => id !== String(post.id)));
       setNotice(`Đã nhập Telegram #${post.message_id} vào Video Studio ở trạng thái BẢN NHÁP. Mã video: ${videoId}. Chưa xuất bản ra trang chủ.`);
@@ -234,20 +277,86 @@ export default function AdminPanel({ onClose }) {
     } finally { setImportingTelegramId(null); }
   }
 
+  async function importAllTelegramPosts() {
+    if (!bulkTelegramRightsConfirmed) {
+      setError("Xác nhận quyền phân phối, sự đồng thuận hợp lệ và độ tuổi cho toàn bộ danh sách trước khi nhập hàng loạt.");
+      return;
+    }
+    if (!telegramPosts.length) return;
+    setImportingAllTelegram(true); setError(""); setNotice("");
+    let imported = 0;
+    let failed = 0;
+    try {
+      for (const post of telegramPosts) {
+        setImportingTelegramId(post.id);
+        try {
+          await requestTelegramImport(post.id);
+          imported += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      setBulkTelegramRightsConfirmed(false);
+      setTelegramRightsConfirmedIds([]);
+      await loadTelegramVideos();
+      await load();
+      if (failed) setError(`Đã nhập ${imported} video; ${failed} video không thể nhập. Danh sách còn lại được giữ để thử lại.`);
+      else setNotice(`Đã nhập toàn bộ ${imported} video Telegram ở trạng thái BẢN NHÁP. Chưa tự động xuất bản.`);
+    } catch (e) {
+      setError(e.message || "Không thể nhập hàng loạt video Telegram.");
+    } finally {
+      setImportingTelegramId(null);
+      setImportingAllTelegram(false);
+    }
+  }
+
+  async function publishAllTelegramPosts() {
+    if (!bulkTelegramRightsConfirmed) {
+      setError("Xác nhận lại quyền, đồng thuận và độ tuổi cho tất cả video Telegram trước khi xuất bản.");
+      return;
+    }
+    setPublishingAllTelegram(true); setError(""); setNotice("");
+    try {
+      const { data: telegramVideos, error: queryError } = await supabase
+        .from("videos")
+        .select("id")
+        .not("telegram_post_id", "is", null)
+        .eq("status", "draft");
+      if (queryError) throw queryError;
+      let published = 0;
+      for (const item of telegramVideos || []) {
+        await updateVideo(item.id, { status: "published" });
+        published += 1;
+      }
+      setBulkTelegramRightsConfirmed(false);
+      await load();
+      setNotice(`Đã xuất bản ${published} video Telegram lên trang chủ.`);
+    } catch (e) {
+      setError(e.message || "Không thể xuất bản hàng loạt video Telegram.");
+    } finally {
+      setPublishingAllTelegram(false);
+    }
+  }
+
   function startEdit(item) {
     setEditing(item.id); setForm({ ...emptyForm, ...item });
-    setVideoFile(null); setPosterFile(null); setNotice(""); setError("");
+    setVideoFile(null); setNotice(""); setError("");
   }
   function resetForm() {
-    setEditing(null); setForm(emptyForm); setVideoFile(null); setPosterFile(null);
+    setEditing(null); setForm(emptyForm); setVideoFile(null);
   }
   async function save(event) {
     event.preventDefault(); setBusy(true); setError(""); setNotice("");
     try {
       let video_path = form.video_path || null;
       let poster_path = form.poster_path || null;
-      if (videoFile) video_path = await uploadVideoAsset(videoFile, "videos");
-      if (posterFile) poster_path = await uploadVideoAsset(posterFile, "posters");
+      if (videoFile) {
+        const validation = validateVideoUpload(videoFile);
+        if (!validation.ok) throw new Error(validation.error);
+        video_path = await uploadVideoAsset(videoFile, "videos");
+        const generatedPoster = await createPosterFromVideo(videoFile);
+        if (generatedPoster) poster_path = await uploadVideoAsset(generatedPoster, "posters");
+      }
       const payload = {
         title: form.title.trim(), slug: (form.slug || slugify(form.title)).trim(),
         description: form.description.trim(), genre: form.genre,
@@ -280,8 +389,13 @@ export default function AdminPanel({ onClose }) {
     <div className="admin-stats"><div><Film/><strong>{items.length}</strong><span>Tổng video</span></div><div><strong>{items.filter(v => v.status === "published").length}</strong><span>Đã xuất bản</span></div><div><strong>{items.filter(v => v.status === "draft").length}</strong><span>Bản nháp</span></div></div>
     {(error || notice) && <p className={error ? "admin-alert error" : "admin-alert"}>{error || notice}</p>}
     <section className="admin-import"><div className="admin-list-head"><h2>Nhập video từ Telegram</h2><span>TELEGRAM → DRAFT</span></div>
-      <p>Đọc tối đa 100 video mới nhất từ nhóm Telegram. Mỗi video chỉ được nhập thành bản nháp; không tự xuất bản ra trang chủ. Chỉ nhập nội dung mà bạn có quyền phân phối, có sự đồng thuận hợp lệ và đã xác minh người xuất hiện đều đủ 18 tuổi.</p>
+      <p>Đọc video đã đồng bộ từ Telegram. Mỗi video nhập thành bản nháp; chỉ phát sau khi admin xuất bản và xác nhận quyền phân phối, đồng thuận, độ tuổi. Bot API chỉ cho tải xuống tối đa 20 MB; video lớn hơn cần tải trực tiếp vào Video Studio (giới hạn upload Free hiện tại 50 MB) nhúng bài đăng Telegram công khai chưa được tích hợp trong phiên bản này.</p>
       <div className="admin-list-head"><strong>{telegramLoading ? "Đang tải video Telegram…" : `${telegramPosts.length} video đang chờ nhập`}</strong><button className="admin-secondary" disabled={telegramLoading} onClick={loadTelegramVideos}><RefreshCw size={15}/> Làm mới</button></div>
+      <label className="admin-check"><input type="checkbox" checked={bulkTelegramRightsConfirmed} onChange={event => setBulkTelegramRightsConfirmed(event.target.checked)}/> Đã kiểm tra quyền, đồng thuận và xác minh đủ 18 tuổi cho toàn bộ danh sách</label>
+      <div className="admin-list-head">
+        <button className="admin-secondary" disabled={!bulkTelegramRightsConfirmed || telegramLoading || importingAllTelegram || publishingAllTelegram || telegramPosts.length === 0} onClick={importAllTelegramPosts}>{importingAllTelegram ? "Đang nhập toàn bộ…" : "Nhập tất cả bản nháp"}</button>
+        <button className="admin-secondary" disabled={!bulkTelegramRightsConfirmed || telegramLoading || importingAllTelegram || publishingAllTelegram} onClick={publishAllTelegramPosts}>{publishingAllTelegram ? "Đang xuất bản…" : "Xuất bản tất cả video Telegram"}</button>
+      </div>
       {telegramPosts.map(post => <article className="admin-row" key={post.id}>
         <div className="admin-row-copy"><strong>Telegram video #{post.message_id}</strong><span>{new Date(post.message_date).toLocaleString("vi-VN")} · {post.mime_type || "video/mp4"}</span></div>
         <label className="admin-check"><input type="checkbox" checked={telegramRightsConfirmedIds.includes(String(post.id))} onChange={event => setTelegramRightsConfirmedIds(current => event.target.checked ? [...current, String(post.id)] : current.filter(id => id !== String(post.id)))}/> Đã kiểm tra quyền, đồng thuận và xác minh đủ 18 tuổi</label>
@@ -340,17 +454,17 @@ export default function AdminPanel({ onClose }) {
       {items.map(item => <article className="admin-row" key={item.id}><div className="admin-thumb"><Film size={20}/></div><div className="admin-row-copy"><strong>{item.title}</strong><span>{item.genre} · {item.release_year || "—"} · {item.status}</span></div><button className="admin-icon" title="Chỉnh sửa" onClick={() => startEdit(item)}><Pencil size={16}/></button>
         {item.status !== "published" ? <button className="admin-secondary" disabled={busy} onClick={() => setStatus(item,"published")}>Xuất bản</button> : <button className="admin-secondary" disabled={busy} onClick={() => setStatus(item,"draft")}>Gỡ</button>}
         <button className="admin-icon danger" title="Xóa" disabled={busy} onClick={() => remove(item)}><Trash2 size={16}/></button></article>)}
-    </section><section className="admin-editor"><div className="admin-list-head"><h2>{editing ? "Chỉnh sửa video" : "Thêm video mới"}</h2>{editing && <button className="admin-secondary" onClick={resetForm}>Tạo mới</button>}</div>
+    </section><section className="admin-editor" id="admin-video-editor"><div className="admin-list-head"><h2>{editing ? "Chỉnh sửa video" : "Thêm video mới"}</h2>{editing && <button className="admin-secondary" onClick={resetForm}>Tạo mới</button>}</div>
       <form className="admin-form" onSubmit={save}>
         <label>Tên video<input required value={form.title} onChange={e => setForm({ ...form, title: e.target.value, slug: editing ? form.slug : slugify(e.target.value) })} placeholder="Tên nội dung"/></label>
         <label>Đường dẫn (slug)<input required value={form.slug} onChange={e => setForm({ ...form, slug: e.target.value })} placeholder="ten-video"/></label>
         <label>Mô tả<textarea rows="3" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })}/></label>
         <div className="admin-fields"><label>Thể loại<input value={form.genre} onChange={e => setForm({ ...form, genre: e.target.value })}/></label><label>Năm<input type="number" value={form.release_year ?? ""} onChange={e => setForm({ ...form, release_year: e.target.value })}/></label><label>Thời lượng (giây)<input type="number" min="0" value={form.duration_seconds ?? ""} onChange={e => setForm({ ...form, duration_seconds: e.target.value })}/></label><label>Phân loại<select value={form.rating} onChange={e => setForm({ ...form, rating: e.target.value })}><option>Tất cả</option><option>13+</option><option>16+</option><option>18+</option></select></label></div>
-        <label className="admin-upload"><span><Upload size={17}/> Tệp video (MP4/WebM/MOV)</span><input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={e => setVideoFile(e.target.files?.[0] || null)}/>{videoFile && <small>{videoFile.name}</small>}</label>
-        <label className="admin-upload"><span><Upload size={17}/> Poster (JPG/PNG/WebP)</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setPosterFile(e.target.files?.[0] || null)}/>{posterFile && <small>{posterFile.name}</small>}</label>
+        <label className="admin-upload"><span><Upload size={17}/> Tệp video (MP4/WebM/MOV)</span><input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" onChange={e => { const file = e.target.files?.[0] || null; const result = file ? validateVideoUpload(file) : { ok: true }; if (!result.ok) { setVideoFile(null); e.target.value = ""; setError(result.error); } else { setError(""); setVideoFile(file); } }}/>{videoFile && <small>{videoFile.name} · {(videoFile.size / (1024 * 1024)).toFixed(1)} MB</small>}</label>
+        <p className="admin-auto-poster">Giới hạn gói miễn phí: tối đa {(MAX_VIDEO_UPLOAD_BYTES / (1024 * 1024)).toFixed(0)} MB/tệp. Tổng dung lượng Storage miễn phí là 1 GB; hãy tối ưu video trước khi tải lên. HC.Clip tự tạo poster từ khung hình video.</p>
         <label>Trạng thái<select value={form.status} onChange={e => setForm({ ...form, status: e.target.value })}><option value="draft">Bản nháp</option><option value="published">Xuất bản</option><option value="archived">Lưu trữ</option></select></label>
         <button className="btn btn-light admin-save" disabled={busy}>{busy ? "Đang lưu..." : editing ? "Lưu thay đổi" : <><Plus size={17}/> Tạo video</>}</button>
-      </form><p className="admin-footnote">Chỉ tải lên video và hình ảnh mà HC.Clip có quyền lưu trữ và phân phối. Bucket lưu trữ đang ở chế độ riêng tư.</p>
+      </form><p className="admin-footnote">Chỉ tải lên video mà HC.Clip có quyền lưu trữ và phân phối. Ảnh đại diện được tự động trích xuất từ video. Bucket lưu trữ đang ở chế độ riêng tư.</p>
     </section></div>
   </section></div>;
 }
