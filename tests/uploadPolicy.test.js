@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MAX_VIDEO_UPLOAD_BYTES, validateVideoUpload } from "../src/lib/uploadPolicy.js";
+import { MAX_VIDEO_UPLOAD_BYTES, validateVideoUpload, validateUploadSubmission } from "../src/lib/uploadPolicy.js";
 
 test("accepts supported video formats within the Supabase Free per-file limit", () => {
   for (const file of [
@@ -23,4 +23,17 @@ test("rejects unsupported file formats", () => {
   const result = validateVideoUpload({ name: "archive.zip", type: "application/zip", size: 100 });
   assert.equal(result.ok, false);
   assert.match(result.error, /MP4, WebM hoặc MOV/);
+});
+
+
+test("keeps rejected uploads from silently saving until explicitly skipped", () => {
+  assert.equal(validateUploadSubmission({ uploadError: "too large" }).ok, false);
+  assert.equal(validateUploadSubmission({ uploadError: "too large", allowMetadataOnlySave: true }).ok, true);
+});
+
+test("prevents publishing a catalog entry without a playable source", () => {
+  const result = validateUploadSubmission({ status: "published", videoPath: null });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /nguồn phát hợp lệ/);
+  assert.equal(validateUploadSubmission({ status: "published", videoPath: "https://cdn.example/video.mp4" }).ok, true);
 });
