@@ -35,6 +35,8 @@ jobs:
         env:
           VITE_SUPABASE_URL: https://sidvcjgfdnmspvwwalmj.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_DC2DlHqL1IrX53aebN4rAg_sRr_EwIp
+      - name: Include documentation site
+        run: mkdir -p dist/docs && cp docs/index.html dist/docs/index.html
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload build artifact

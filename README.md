@@ -1,6 +1,6 @@
 # HC.Clip
 
-**HC.Clip** is a Netflix-inspired video discovery and playback web MVP built with React and Vite.\n\nLive site: https://websitexcode.github.io/HC.Clip/
+**HC.Clip** is a Netflix-inspired video discovery and playback web MVP built with React and Vite.\n\nLive site: https://opeclax-sandbox.github.io/HC.Clip/
 
 ## Run locally
 
