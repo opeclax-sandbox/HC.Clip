@@ -25,10 +25,13 @@ comment on column public.videos.telegram_rights_confirmed_at is
 comment on column public.videos.telegram_rights_confirmed_by is
   'Authenticated admin who attested to rights, consent, and age for the linked Telegram post.';
 
-create or replace function public.import_telegram_video(
+-- Only telegram-dashboard calls this function after authenticating the admin
+-- and checking that Telegram can serve the file. Both inserts are atomic.
+create or replace function public.create_telegram_video_draft(
   p_post_id bigint,
   p_media_url text,
-  p_rights_confirmed boolean
+  p_rights_confirmed boolean,
+  p_admin_id uuid
 ) returns uuid
 language plpgsql
 security invoker
@@ -39,14 +42,8 @@ declare
   v_video_id uuid;
   v_slug text;
   v_source_type text;
+  v_title text;
 begin
-  if auth.uid() is null or not exists (
-    select 1 from public.profiles
-    where id = auth.uid() and role = 'admin'
-  ) then
-    raise exception 'admin_required' using errcode = '42501';
-  end if;
-
   if p_rights_confirmed is distinct from true then
     raise exception 'rights_confirmation_required' using errcode = '22023';
   end if;
@@ -81,12 +78,20 @@ begin
     else 'mp4'
   end;
 
+  v_title := nullif(btrim(v_post.text_content), '');
+  if v_title is not null then
+    v_title := regexp_replace(v_title, E'[\\r\\n]+', ' ', 'g');
+    v_title := left(v_title, 120);
+  else
+    v_title := 'Telegram video #' || v_post.message_id::text;
+  end if;
+
   insert into public.videos (
     title, slug, description, genre, release_year, rating, status,
     poster_path, video_path, created_by, telegram_post_id,
     telegram_rights_confirmed_at, telegram_rights_confirmed_by
   ) values (
-    'Telegram video #' || v_post.message_id::text,
+    v_title,
     v_slug,
     'Nội dung nhập từ Telegram. Bản nháp cần được kiểm duyệt trước khi xuất bản.',
     'Khác',
@@ -95,10 +100,10 @@ begin
     'draft',
     null,
     p_media_url,
-    auth.uid(),
+    p_admin_id,
     p_post_id,
     now(),
-    auth.uid()
+    p_admin_id
   ) returning id into v_video_id;
 
   insert into public.video_sources (
@@ -111,5 +116,5 @@ begin
 end;
 $$;
 
-revoke all on function public.import_telegram_video(bigint, text, boolean) from public, anon;
-grant execute on function public.import_telegram_video(bigint, text, boolean) to authenticated;
+revoke all on function public.create_telegram_video_draft(bigint, text, boolean, uuid) from public, anon, authenticated;
+grant execute on function public.create_telegram_video_draft(bigint, text, boolean, uuid) to service_role;

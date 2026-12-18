@@ -169,7 +169,7 @@ async function makeDraft(post: any) {
   return saved;
 }
 
-async function importTelegramVideo(postId: string) {
+async function importTelegramVideo(postId: string, adminId: string | null) {
   if (!BOT_TOKEN || !SERVICE) throw new Error("Telegram import chưa được cấu hình đầy đủ.");
   if (!/^\d+$/.test(postId)) throw new Error("Mã bài Telegram không hợp lệ.");
   const { data: post, error: postError } = await adminDb.from("telegram_posts")
@@ -200,36 +200,14 @@ async function importTelegramVideo(postId: string) {
 
   const fileId = String(post.media_file_id);
   const mediaUrl = URL + "/functions/v1/telegram-media?file_id=" + encodeURIComponent(fileId);
-  const chatSlug = String(post.chat_id).replace(/[^a-zA-Z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "chat";
-  const slug = "telegram-" + chatSlug + "-" + String(post.message_id);
-  const sourceType = String(post.mime_type ?? "").toLowerCase().includes("webm") ? "webm" : "mp4";
-  const { data: video, error: videoError } = await adminDb.from("videos").insert({
-    title: "Telegram video #" + String(post.message_id),
-    slug,
-    description: "Nội dung nhập từ Telegram. Bản nháp cần được kiểm duyệt trước khi xuất bản.",
-    genre: "Khác",
-    release_year: post.message_date ? new Date(post.message_date).getUTCFullYear() : new Date().getUTCFullYear(),
-    rating: "18+",
-    status: "draft",
-    video_path: mediaUrl,
-    telegram_post_id: post.id,
-    telegram_rights_confirmed_at: new Date().toISOString()
-  }).select("id").single();
-  if (videoError) throw videoError;
-
-  const { error: sourceError } = await adminDb.from("video_sources").insert({
-    video_id: video.id,
-    label: "Telegram",
-    source_type: sourceType,
-    source_url: mediaUrl,
-    priority: 0,
-    is_active: true
+  const { data: videoId, error } = await adminDb.rpc("create_telegram_video_draft", {
+    p_post_id: postId,
+    p_media_url: mediaUrl,
+    p_rights_confirmed: true,
+    p_admin_id: adminId
   });
-  if (sourceError) {
-    await adminDb.from("videos").delete().eq("id", video.id);
-    throw sourceError;
-  }
-  return { video_id: video.id, already_imported: false, file_size: file.file_size ?? null };
+  if (error) throw error;
+  return { video_id: videoId, already_imported: false, file_size: file.file_size ?? null };
 }
 
 async function status() {
@@ -271,7 +249,7 @@ Deno.serve(async (req: Request) => {
       if (Date.parse(pending.expires_at) <= Date.now()) throw new Error("Liên kết bàn giao phiên đã hết hạn.");
       return json({ok:true,session_token:pending.session_token});
     }
-    await authenticate(req);
+    const admin = await authenticate(req);
     if (body.action === "logout") {
       const token = (req.headers.get("authorization") ?? "").slice(7);
       await writeSetting("telegram_admin_session_"+await hash(token),null);
@@ -324,7 +302,7 @@ Deno.serve(async (req: Request) => {
     }
     if (body.action === "import") {
       if (body.rights_confirmed !== true) throw new Error("Cần xác nhận quyền phân phối, đồng thuận và độ tuổi trước khi nhập.");
-      const imported = await importTelegramVideo(String(body.post_id ?? ""));
+      const imported = await importTelegramVideo(String(body.post_id ?? ""), admin.user_id ?? null);
       return json({ ok: true, ...imported });
     }
     if (body.action === "status") return json({ ok: true, ...(await status()) });
